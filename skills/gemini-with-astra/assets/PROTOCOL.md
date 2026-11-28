@@ -28,11 +28,25 @@ The user's intent—not a command keyword—triggers collaboration. No workflow 
 
 Only on user intent. Create `.ai/explore/<id>/` (e.g. `E001`). Establish a common `brief.md`: problem, user intent, hard constraints, relevant repo baseline/revision, success criteria, open questions. The model can distill discussion; user need not manually draft. Preserve the same input for both; no invented consensus. During blind phase, do not read the other's `gemini.md` / `astra.md`, debates, or incoming peer reasoning. Use a fresh session if prior exposure would spoil independence; report contamination rather than call it blind. Read-only repo research may run in parallel. Own proposal: recommendation, rationale, assumptions, alternatives, risks, verification. After user signals reveal, read both and focus on consequential differences; user controls rounds. Prefer evidence or a small prototype to repeated debate. Persist only approved material outcomes in the shared spec/decision log. Exploration directories are disposable.
 
+When Gemini uses a background Astra Worker for the second proposal, follow [Asynchronous Astra review](#asynchronous-astra-review) for submission, reveal and transfer of the originals to the comparison chat.
+
 ## 4. Formal task (only for real handoff or user-requested tracking)
+
+### Brief for either agent
+
+In either direction, give the receiving agent the problem to solve, the known facts, pointers to materials it can consult as needed, and the criteria for judging the result. The receiver may check or challenge the premise, choose how to investigate and carry out the work within the agreed scope, and report findings the issuer did not anticipate that materially affect the user's goal.
+
+Infer who should propose the approach from the request. Ask about that choice only if the ambiguity would materially change the work. Preserve the user's words where interpretation matters and label the issuer's inferences.
+
+| User's intent | What to hand over |
+| --- | --- |
+| Ask the peer to solve the problem or design its own version, leaving the approach open. | The receiver develops the first proposal. Keep the issuer's candidate private until the receiver forms its own judgment. When the user has authorized implementation or production, the receiver can proceed directly to delivery. |
+| Ask both agents to develop alternatives. | Use [Independent exploration](#3-independent-exploration). Give both the same neutral brief and evidence. Exchange proposals after both have finished and the user authorizes reveal. |
+| Implement an approach the user has chosen. | Identify the decisions the user adopted and their source. Leave remaining choices to the receiver. If evidence challenges a chosen decision, explain the conflict and let the user decide any material change. |
 
 ### Asynchronous Astra review
 
-Gemini offers two destinations. An **existing Astra session** gets the usual scoped handoff to its public address. A **new Worker** gets a fresh read-only Codex run. Honor an explicit destination or ask the user to choose. If an address is ambiguous or the chosen backend is unavailable, report that condition and keep the selected route.
+Gemini offers two destinations. An **existing Astra session** gets the usual scoped handoff to its public address. A **new Worker** gets a fresh read-only Codex run. Honor an explicit destination or ask the user to choose. If an address is ambiguous or the chosen backend is unavailable, report that condition and keep the selected route. Apply [Brief for either agent](#brief-for-either-agent) when writing the Worker's brief.
 
 For a Worker, agree the review question, evidence and Task/Workstream. If the user authorizes a review before a task ID exists, register Gemini and create a review task as writable coordination operations without a level. Make Gemini responsible for delivery, then select L2 with the returned task ID. The Worker needs no Session or ownership assignment. Use the project's `@COORD@` helper with the requesting Gemini session's private handle. A strictly read-only coordination workspace can check status or retrieve an existing result. Submitting a new job requires writable coordination state; the Codex review itself is always read-only.
 
@@ -46,9 +60,11 @@ Include the same `ws` on all three requests for a workstream. Only the requestin
 
 Return the destination, scope and job ID immediately, then continue the conversation. Retrying the same submission key and arguments returns the original job. Status shows observed activity and time, without reasoning text. `unconfirmed` means the supervisor stopped reporting; its cause is unknown. A failed or unconfirmed job is never automatically resubmitted. For a completed job, return `original_review` verbatim with its job ID and attribute any commentary separately to Gemini. During blind exploration, retrieve the original only after reveal. The result is rereadable. Completion does not acknowledge a message, accept the Task, or attest that any test was run.
 
+For parallel proposals with a read-only Astra Worker, put the neutral exploration brief's text in `brief`. Coordination paths under `.ai/` cannot be submitted in `files`. Gemini submits the job, then writes its own `gemini.md` before reading the Worker's answer. After both proposals are ready and the user reveals them, the issuing Gemini session retrieves `original_review` and saves it verbatim to this exploration's `astra.md`. Give the user the task and exploration IDs, the job ID and both paths. Either CLI can now compare the originals against the common brief. A chat that drafted one proposal can give its author's perspective. Use a fresh chat when the user wants a comparison independent of drafting. The comparison is advisory and the user selects the outcome.
+
 ### Astra artifact Worker
 
-Gemini can delegate file creation to a fresh Astra Worker in the same L2 scope. Honor the selected destination. For a file-producing Worker, pass `"kind":"artifact"` and list the exact expected filenames. For an ordinary read-only review omit `kind`. Use the bundled coordinator when the project copy lacks `worker_artifacts.py`.
+Gemini can delegate file creation to a fresh Astra Worker in the same L2 scope. Honor the selected destination. Use [Brief for either agent](#brief-for-either-agent) for the assignment. For a file-producing Worker, pass `"kind":"artifact"` and list the exact expected filenames. For an ordinary read-only review omit `kind`. Use the bundled coordinator when the project copy lacks `worker_artifacts.py`.
 
 ```json
 {"op":"worker-submit","kind":"artifact","destination":"worker","level":"L2","actor":"<own handle>","task":"T001","key":"waveform-figure","brief":"Plot the supplied synthetic signal. Inspect the final PNG and deliver the editable SVG.","files":["data/signal.csv"],"deliverables":["waveform.png","waveform.svg"]}
@@ -104,7 +120,7 @@ Operate as the issuing Gemini session in the parent's L2 Task/Workstream. To ret
 
 Use the runtime to allocate a unique task ID, or specify an unused ID under `.ai/tasks/`. Never overwrite a task. Before work, inspect `git status --short`, the current commit and relevant spec. Use full commit IDs, record spec Git revision or content hash, not a mutable branch name. Prefer a clean, committed baseline; never clean/stash/commit existing work without authorization. An unborn branch is not a valid commit baseline: establish an authorized first commit, or explicitly use a noncommitted baseline and the limitations below. If uncommitted user changes already exist, preserve them; record their paths and starting state, take a read-only fingerprint if possible. If overlapping changes cannot be distinguished, obtain a scoped decision or use an authorized isolated branch; do not pretend to attribute all diffs to this task.
 
-Use this handoff in either direction (Gemini → Astra or Astra → Gemini), for a task or a workstream. The shared contract contains the problem both sides may read. Keep the issuer's proposed solutions in a separate, optional note.
+Use [Brief for either agent](#brief-for-either-agent) in both directions, for a task or a workstream. The shared contract contains the problem both sides may read.
 
 ```markdown
 # T001 — <short title>
@@ -130,7 +146,7 @@ Spec revision: <commit/content hash or none>
 ## Review
 ```
 
-For an ordinary handoff, an optional task-scoped HANDOFF message may accompany the contract. Label it “Candidate from <Gemini/Astra>” and give the idea, what led to it, and what still needs checking. The receiver can question the framing, verify the evidence and choose, adapt or discard the idea within the agreed constraints. If the user adopts a candidate as a requirement, record the approval through the normal contract revision process.
+When the user wants the issuer's suggestions shared, a separate task-scoped HANDOFF message can carry them at the agreed time. Label it “Candidate from <Gemini/Astra>” and give the idea, its evidence, and what still needs checking. The receiver may adopt, adapt or discard it. If the user adopts a candidate as a requirement, record the approval through the normal contract revision process.
 
 For independent exploration, give both sides the same neutral brief. Keep candidates in the author's own proposal until reveal. A blind read still exposes the shared contract, so keep proposed solutions out of its goal, evidence and completion criteria. After reveal, attribute each side's conclusion and evidence and preserve material disagreement when explaining the result to the user.
 
@@ -159,6 +175,8 @@ Owner reads full contract/current spec and checks baseline drift; re-evaluate me
 Prefer a user-authorized task commit and record full result SHA, branch/worktree, and whether any additional relevant changes remain. Review `git diff <BASE> <RESULT>` and the named commit's actual contents; confirm current checkout matches if running tests on it. `git diff BASE..HEAD` alone omits uncommitted work. For an uncommitted delivery, record current HEAD and a working-state fingerprint from `@SNAPSHOT@` (run with Python 3.9+ from the repo); keep the workspace stable through review. The helper hashes tracked staged/unstaged Git patches and untracked nonignored files, without printing file contents. It is read-only; if unavailable, record exact status and inspect the live working tree including untracked paths; without a reproducible identity don't claim a durable acceptance after switching or edits. Inspect `git diff <BASE>` where BASE exists, `git diff --cached`, `git diff`, `git status --short`, and `git ls-files --others --exclude-standard`; inspect relevant untracked files explicitly. For pre-existing dirty state use the recorded starting scope/evidence; be candid about attribution limits. Include relevant ignored runtime inputs, external dependencies, datasets, and submodules separately if they affect the test; the fingerprint does not establish their content or runtime reproducibility.
 
 ### Review / rework
+
+Evaluate an alternative approach against the user's goal and the same confirmed criteria. To request rework, identify the unmet requirement and the evidence or observed impact. If both approaches qualify, explain the tradeoff and leave subjective preferences to the user. An example becomes a required check only when the contract identifies what makes it binding, such as an approved figure caption or a reproducibility requirement.
 
 Reviewer first reads the authorized contract, relevant spec and actual diff/runtime; avoid reading Result until forming an independent preliminary judgment (read sections selectively, e.g. print only before `## Result`). A shared task file is behavioral separation, not enforced blindness; if exposed, disclose it, don't fake independence. Verify delivered identity without relying on claims (read only the necessary identity fields from Result if needed); inspect and run relevant checks; verify code state again if tests or other work could have modified it. Review relevant technical correctness, unmet criteria, risks, regression and user intent/UX (use real screenshots/interactions when relevant). No stylistic nitpicking; distinguish blocking defects from suggestions. Subjective uncertainty belongs with user, not invented approval. Only then consult full Result for context. Record Review with reviewed contract revision, exact result commit or workspace fingerprint, evidence, findings and conclusion. Use `REWORK` for an observed unmet criterion. If a required check cannot run during review, leave the task at `IMPLEMENTED` and report the missing evidence in the task scope. Resume review after the evidence becomes available. The Owner may set `BLOCKED` during `IN_PROGRESS`. Owner handles rework, appends a new Result, and reviewer repeats affected checks. If contract or relevant code changes after acceptance, old acceptance is historical, not approval of the new state. No automatic edits by reviewers unless user separately delegates implementation; preserve review independence.
 
