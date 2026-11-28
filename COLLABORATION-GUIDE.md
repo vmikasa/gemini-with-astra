@@ -35,6 +35,20 @@ Worker 从空目录启动一次 `codex exec --ephemeral --sandbox read-only`。�
 
 需要支持 `--ephemeral`、`--ignore-user-config` 及本版隔离选项的原生 Codex CLI（Windows 11 已用 `0.171.0-alpha.13.2` 验证）。在 Windows 上从 PATH 寻找 `codex.exe`；必要时可用 `ASTRA_CODEX_BIN` 指向可信可执行文件的绝对路径。后端不可用时报告失败。若长时间没有收到监督进程心跳，会显示 `unconfirmed`；相同派单键不会再次启动模型。已启用 v0.2.1 的旧项目可明确让 Gemini 调用新版 Skill 自带的 `scripts/coord.py --root <项目目录>`，无需重新初始化项目。
 
+<a id="artifact-worker"></a>
+
+## 让 Astra 独立制作论文插图
+
+在 Gemini 中说：“另开一个 Astra 产物 Worker，只给它这份数据和已确认的图稿要求。画五张论文插图，每张交付 PNG 和可编辑 SVG。请它自己生成、逐张查看最终 PNG，再给我成品目录。”
+
+Gemini 从对话整理输入和十个交付文件名，提交后给你作业编号。你可以继续讨论正文，随后说“看一下这次出图进度”或“取回原始报告和五张图的本地链接”。Astra 可以修改生成脚本、重新渲染，再看改过的图片。若要直接修改论文或把选中的图放进正式目录，另行告诉主会话目标位置及重名处理方式。
+
+在作业的 `inputs/` 可核对原始材料快照，`work/generate.py` 可查看实际使用的脚本。每个作业的 `outputs/` 独立保存文件，即使两次都叫 `fig-1.png` 也各自保留。成功回执会重新核对文件哈希，附上 Astra 的原始报告。PNG/JPEG 的预览记录绑定到具体文件内容。你可以继续按论文版面和实际用途选图，并决定是否接受。
+
+Windows 上需要已可用的 WSL2、受信任的 Ubuntu 兼容发行版，以及其中的 Python 3、bubblewrap、coreutils 和 util-linux。发行版名默认为 `Ubuntu`，也可由调用进程通过 `ASTRA_WSL_DISTRO` 指定。预览图片需要协调器所用的 Python 有 Pillow。沙箱启动前会检查可用绘图工具。已有项目若要试用本地开发版，可明确要求使用开发仓库的协调脚本。排查环境时无需重新初始化项目。
+
+开发者可用 `python -B tests/live_artifact_figures.py <全新的测试目录>` 复现。它初始化一个独立的合成项目，通过本机 Codex 登录实际派单，留下十份图件、原始回执和写入边界自测记录。运行隔离回归测试时，先在 PowerShell 中设置 `$env:ASTRA_TEST_SANDBOX='1'`，再执行 `python -B -X utf8 -m unittest discover -s tests -v`。
+
 <a id="steer"></a>
 
 ### 在同一次审查中补充约束

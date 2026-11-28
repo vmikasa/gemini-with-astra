@@ -143,16 +143,18 @@ def build(root):
     worker = folder + "astra_worker.py"
     control = folder + "worker_control.py"
     fork = folder + "worker_fork.py"
+    artifact = folder + "worker_artifacts.py"
     for rel, data in ((helper, (Path(__file__).parent / "coord.py").read_bytes()),
                       (worker, (Path(__file__).parent / "astra_worker.py").read_bytes()),
                       (control, (Path(__file__).parent / "worker_control.py").read_bytes()),
-                      (fork, (Path(__file__).parent / "worker_fork.py").read_bytes()), (lock, b"0")):
+                      (fork, (Path(__file__).parent / "worker_fork.py").read_bytes()),
+                      (artifact, (Path(__file__).parent / "worker_artifacts.py").read_bytes()), (lock, b"0")):
         require(not under(root, rel).exists(), "Existing destination: " + rel)
         add(rel, data, None)
         m["checks"].append({"path": rel, "sha256": sha(data)})
         m["required"].append(rel)
     m["ignored"].append(lock)
-    m["versionable" if mode == "private" else "ignored"].extend([helper, worker, control, fork])
+    m["versionable" if mode == "private" else "ignored"].extend([helper, worker, control, fork, artifact])
     for side in ("astra", "gemini"):
         legacy = ".ai/sync/to-" + side + ".md"
         path = under(root, legacy)

@@ -1,4 +1,4 @@
-"""Run one fresh, read-only Codex review. Public operations go through coord.py."""
+"""Run one scoped review or artifact Worker. Public operations go through coord.py."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
@@ -20,6 +20,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worker_control as control
 import worker_fork as forks
+import worker_artifacts as artifacts
 
 
 MAX_INPUT = 1024 * 1024  # UTF-8 bytes of the approved brief and evidence
@@ -90,7 +91,7 @@ def build_packet(code, brief, files):
     return json.dumps(packet, ensure_ascii=False)
 
 
-def create_job(path, signature, packet, backend="exec", *, forkable=False, origin=None):
+def create_job(path, signature, packet, backend="exec", *, forkable=False, origin=None, evidence=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".new-review-")
     os.close(fd)
@@ -101,6 +102,9 @@ def create_job(path, signature, packet, backend="exec", *, forkable=False, origi
                 created REAL, updated REAL, heartbeat REAL, result TEXT, error TEXT)""")
             now = time.time()
             control.create(db, backend)
+            if backend == artifacts.BACKEND:
+                db.execute("CREATE TABLE artifacts (inputs TEXT, manifest TEXT)")
+                db.execute("INSERT INTO artifacts VALUES (?, NULL)", (json.dumps(evidence),))
             if forkable:
                 forks.enable(db)
             if origin:
@@ -135,6 +139,7 @@ def fork_request(rt, parent_path, job, scope):
     check(rt.session_meta(rt.actor)["agent"] == "GEMINI", "Select an Astra Worker issued by this Gemini session")
     with closing(open_job(parent_path)) as db:
         check(control.describe(db)["backend"] != "agy-acp", "Select an Astra Worker")
+        check(control.describe(db)["backend"] != artifacts.BACKEND, "Fork supports review Workers only")
         if q["op"] == "worker-fork-points":
             points = forks.inventory(db)
             if q.get("blind"):
@@ -180,6 +185,9 @@ def request(rt):
         check(not q.get("blind"), "Keep the original peer review sealed until reveal")
     if op == "worker-submit":
         check(q.get("destination") == "worker", "Choose an existing session or explicitly choose a fresh worker")
+        kind = q.get("kind", "review")
+        check(kind in ("review", "artifact"), "Choose review or artifact")
+        check(kind == "artifact" or "deliverables" not in q, "Explicitly select an artifact Worker for file delivery")
         steerable = q.get("steerable", False)
         check(isinstance(steerable, bool), "steerable must be a boolean")
         forkable = q.get("forkable", False)
@@ -192,6 +200,10 @@ def request(rt):
         else:
             check(q.get("worker_agent", "ASTRA") == "ASTRA", "Choose the opposite agent")
             backend = "codex-app-server" if steerable or forkable else "exec"
+        if kind == "artifact":
+            check(agent == "GEMINI" and not forkable, "Artifact jobs require a fresh Astra Worker without Fork")
+            names = artifacts.contract(q.get("deliverables"))
+            backend = artifacts.BACKEND
         key, brief, files = q.get("key"), q.get("brief"), q.get("files", [])
         check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", key), "Provide a stable request key")
         check(isinstance(brief, str) and brief.strip(), "Supply the approved review brief")
@@ -200,6 +212,8 @@ def request(rt):
         job = "W-" + digest(json.dumps([str(rt.root), rt.actor, task, ws, key]).encode())[:32]
         path = rt.path(f"{scope}/{job}.sqlite")
         components = [str(rt.code), brief, files]
+        if kind == "artifact":
+            components.append(names)
         if backend != "exec":
             components.append(backend)
         if forkable:
@@ -212,8 +226,16 @@ def request(rt):
         else:
             executable = (native_executable("agy", "GEMINI_AGY_BIN", rt.code) if backend == "agy-acp"
                           else codex_executable(rt.code))
-            packet = build_packet(rt.code, brief, files)
-            create_job(path, signature, packet, backend, forkable=forkable)
+            evidence = None
+            if kind == "artifact":
+                check(len(brief.encode()) <= MAX_INPUT, "Artifact brief exceeds 1 MiB")
+                evidence = artifacts.capture(rt.code, files)
+                packet = json.dumps({"brief": brief, "deliverables": names,
+                                     "inputs": [{k: v for k, v in e.items() if k != "data"} for e in evidence]},
+                                    ensure_ascii=False)
+            else:
+                packet = build_packet(rt.code, brief, files)
+            create_job(path, signature, packet, backend, forkable=forkable, evidence=evidence)
             launch(path, executable)
     else:
         job = q.get("job")
@@ -228,8 +250,15 @@ def request(rt):
     out = snapshot(path, job)
     if op == "worker-result" and out["state"] == "completed":
         with closing(open_job(path)) as db:
-            out["original_review"] = db.execute("SELECT result FROM review").fetchone()[0]
-        out["sha256"] = digest(out["original_review"].encode())
+            original = db.execute("SELECT result FROM review").fetchone()[0]
+            if out["backend"] == artifacts.BACKEND:
+                out["original_report"] = original
+                out["manifest"] = json.loads(db.execute("SELECT manifest FROM artifacts").fetchone()[0])
+                out["directory"] = str(artifacts.run_root(path))
+                artifacts.verify_delivery(artifacts.run_root(path), out["manifest"])
+            else:
+                out["original_review"] = original
+        out["sha256"] = digest(original.encode())
     return out
 
 
@@ -360,13 +389,25 @@ def run_job(path, executable):
                 backend = control.describe(db)["backend"]
                 if backend == "exec":
                     raw = execute(db, executable, Path(tmp), packet)
+                elif backend == artifacts.BACKEND:
+                    artifact = artifacts.ArtifactJob(artifacts.run_root(path), json.loads(packet)["deliverables"])
+                    inputs = json.loads(db.execute("SELECT inputs FROM artifacts").fetchone()[0])
+                    artifact.prepare(inputs)
+                    with db:
+                        db.execute("UPDATE artifacts SET inputs=NULL")
+                    packet = json.dumps({**json.loads(packet), "sandbox_tools": artifact.capabilities()}, ensure_ascii=False)
+                    raw = control.execute(db, executable, Path(tmp), packet, backend, review_options(),
+                                          job_path=path, artifact=artifact)
+                    manifest = artifact.finish(path.stem)
                 else:
                     raw = control.execute(db, executable, Path(tmp), packet, backend, review_options(), job_path=path)
             with db:
                 now = time.time()
+                if backend == artifacts.BACKEND:
+                    db.execute("UPDATE artifacts SET manifest=?", (json.dumps(manifest),))
                 db.execute("UPDATE review SET result=?, state='completed', phase='completed', updated=?, heartbeat=?",
                            (raw, now, now))
-        except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as err:
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, subprocess.SubprocessError) as err:
             # A malformed provider event can contain private material. Do not echo its contents.
             reason = str(err) if type(err) is ValueError else "Worker failed (" + type(err).__name__ + ")"
             fail_job(path, reason)

@@ -181,7 +181,7 @@ def init(root, mode, allow_bridge):
         raise RuntimeError("Existing tracked .ai files; refusing to change tracking or hide them")
     # Do not silently attach to another task protocol when no manifest identifies it.
     for rel in (".ai/tasks", ".ai/explore", ".ai/sync", ".ai/sessions", ".ai/workspaces",
-                ".ai/legacy", ".ai/upgrades", ".ai/worker-reviews", ".ai/runtime-v2.transaction"):
+                ".ai/legacy", ".ai/upgrades", ".ai/worker-reviews", ".ai/worker-runs", ".ai/runtime-v2.transaction"):
         p = inside(root, rel)
         if p.exists() and (not p.is_dir() or any(p.iterdir())):
             raise RuntimeError(f"Existing collaboration state at {p} without a manifest; inspect before adopting")
@@ -203,6 +203,7 @@ def init(root, mode, allow_bridge):
     worker = f"{docs}/astra_worker.py"
     control = f"{docs}/worker_control.py"
     fork = f"{docs}/worker_fork.py"
+    artifact = f"{docs}/worker_artifacts.py"
     replacements = {"@SPEC@":spec, "@DECISIONS@":decisions, "@PROTOCOL@":protocol, "@SNAPSHOT@":snapshot, "@CODE@":code, "@COORD@":helper}
     def render(name):
         s = (ASSETS / name).read_text(encoding="utf-8")
@@ -256,7 +257,8 @@ def init(root, mode, allow_bridge):
     generated(inside(root, worker), (Path(__file__).parent / "astra_worker.py").read_bytes())
     generated(inside(root, control), (Path(__file__).parent / "worker_control.py").read_bytes())
     generated(inside(root, fork), (Path(__file__).parent / "worker_fork.py").read_bytes())
-    m["required"].extend([worker, control, fork])
+    generated(inside(root, artifact), (Path(__file__).parent / "worker_artifacts.py").read_bytes())
+    m["required"].extend([worker, control, fork, artifact])
     generated(inside(root, ".ai/runtime-v2.lock"), b"0")
     if bridge:
         local_rule = inside(root, ".ai/AGENTS.md")
@@ -286,9 +288,9 @@ def init(root, mode, allow_bridge):
             m["versionable"].append("AGENTS.md")
     if mode == "private":
         ignore = inside(root, ".gitignore")
-        m["versionable"].extend([".gitignore", protocol, snapshot, helper, worker, control, fork])
+        m["versionable"].extend([".gitignore", protocol, snapshot, helper, worker, control, fork, artifact])
     else:
-        m["ignored"].extend([spec, decisions, protocol, snapshot, helper, worker, control, fork])
+        m["ignored"].extend([spec, decisions, protocol, snapshot, helper, worker, control, fork, artifact])
         ignore = (root / text_git(root, "rev-parse", "--git-path", "info/exclude")).resolve()
         if not ignore.is_relative_to(common):
             raise RuntimeError(f"Unexpected Git exclude path: {ignore}")

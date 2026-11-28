@@ -66,6 +66,8 @@ When Gemini is asked to delegate an independent review to Astra, use the destina
 
 Apply the same destination choice when Astra delegates to Gemini. For a mid-task correction or a Worker's clarification, read “Steer and scoped suggestions” in `@PROTOCOL@`. Deliver only to the selected task and session or Worker. Preserve each peer's choice of method.
 
+When the user wants a fresh Astra Worker to produce files, confirm the intended input materials and output filenames from the request. Follow “Astra artifact Worker” in `@PROTOCOL@`. Return the job's own delivery paths and original report. Keep project integration and user acceptance separate from generation.
+
 For an alternative based on a specific Astra Worker, follow “Fork an Astra review” in `@PROTOCOL@`. Ask whether B should independently examine the original evidence or challenge A's conclusion if the requested boundary is unclear.
 
 - At the first substantive request in **each new CLI chat**, before reading tasks, checkpoints or messages, ask once: “选择 L1 项目背景、L2 指定任务（Task / Workstream ID），还是 L3 恢复指定 Session 的检查点？” If the first request specifies the level and sufficient IDs, use them directly. Do not inherit a previous chat's selection. Answer activation probes from this rule without starting work.

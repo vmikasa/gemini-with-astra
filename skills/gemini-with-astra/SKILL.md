@@ -25,4 +25,6 @@ For review delegation in either direction, honor the user's choice of existing p
 
 When the user asks to branch an Astra review, read “Fork an Astra review” in `assets/PROTOCOL.md`. Use the bundled coordinator if the project's generated copy lacks `worker_fork.py`. Show the parent, boundary, inheritance and branch question before starting the child.
 
+When Gemini is asked to delegate file production to a fresh Astra Worker, agree on inputs and deliverable filenames and use “Astra artifact Worker” in `assets/PROTOCOL.md`. Check that the selected coordinator has a sibling `worker_artifacts.py`; for older projects use the bundled coordinator. Ordinary review submissions keep their read-only behavior. Image delivery requires Pillow in the coordinator Python. Script execution uses bubblewrap on Linux or in WSL2 on Windows.
+
 Each new CLI chat asks for L1 / L2 + task / L3 + predecessor unless already specified. Selection belongs to the current chat. Ordinary L1 work needs no session registration and never reads inboxes, including project broadcasts. Reopen or explicitly reread newly generated rules in already open chats. Use the copied project runtime and protocol for subsequent work.

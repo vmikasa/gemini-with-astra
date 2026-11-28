@@ -4,6 +4,8 @@
 
 **第一次使用**，先按下文安装并启用。**已经装好，想知道眼前的事怎么做**，直接看[《人与 Agent 协作场景手册》](COLLABORATION-GUIDE.md)。手册有可复制的对话，包括需求还很模糊、两个 Codex 并行、科研复现、盲审、返工、恢复旧工作和处理历史消息。
 
+**需要 Astra 自己把图画出来**，可以对 Gemini 说：“另开产物 Worker，用这份数据画五张论文插图。每张交付可编辑 SVG 和 PNG，逐张看过再交付。把作业目录发给我。” 每个作业都有自己的输入、草稿和成品，主会话可以继续工作。[产物 Worker 使用示例](COLLABORATION-GUIDE.md#artifact-worker)
+
 **审查进行中也可以补充约束。** 在 Gemini 中说“另开可实时纠偏的只读 Astra Worker”。之后确认的新要求可以送入同一轮。在 Astra 中也可以发起独立的 Gemini Worker 审查；给它的补充建议会标记为“待处理”，由你决定是否跟进。给已有主会话的建议只进入指定任务的收件箱。[双向纠偏示例](COLLABORATION-GUIDE.md#steer)
 
 **想让 Astra 比较 A 和 B**，派单时可以说“为这个 Worker 保存可分叉历史”。之后选审查开始前的节点，让 B 独立看材料；或选审查完成后的节点，让 B 挑战 A 的结论。旧作业也可以把你选定的材料交给全新 Worker。[Fork 使用示例](COLLABORATION-GUIDE.md#fork)
@@ -114,6 +116,7 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
 │   ├── astra_worker.py               异步只读审查的本地后台进程
 │   ├── worker_control.py             Worker 协议连接、轮次校验与纠偏回执
 │   ├── worker_fork.py                保存可分叉节点，核对继承范围及原生历史
+│   ├── worker_artifacts.py           隔离运行生成脚本、回传图像预览、校验交付文件
 │   ├── dual-collab-snapshot.py       计算未提交 Git 工作状态指纹
 │   ├── SPEC.md                       已确认、当前有效的长期规格（按需）
 │   └── DECISIONS.md                  已批准的取舍、理由和依据（按需）
@@ -121,6 +124,11 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
     ├── dual-collab.json              初始化模式、代码根、激活码及静态校验清单
     ├── runtime-v2.lock               本地协作进程锁
     ├── worker-reviews/               按发起会话、任务及工作流保存作业、纠偏回执和原文
+    ├── worker-runs/T001/W-…/         每个产物作业各占一个目录
+    │   ├── inputs/                   本次派单明确提供的只读文件快照
+    │   ├── work/                     Worker 的 generate.py 和中间文件
+    │   ├── outputs/                  约定的成品，待作业成功后取用
+    │   └── manifest.json             成品文件名、大小、SHA256 及最终图像预览记录
     ├── runtime-v2.transaction        正在提交或等待恢复的写入批次
     ├── sessions/C-A001/
     │   ├── SESSION.md                宿主、开放状态、前任和私有句柄哈希
