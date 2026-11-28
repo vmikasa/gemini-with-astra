@@ -505,13 +505,13 @@ class Runtime:
         require(group, "No registered open recipient")
         return sorted(group)
 
-    def send(self, legacy_key=None, fixed_group=None):
-        q = self.req
+    def send(self, internal_key=None, fixed_group=None, *, request=None, main_mail=False):
+        q = self.req if request is None else request
         task, ws = q.get("task"), q.get("ws")
         bucket = area(task, ws)
         target = q.get("target", "")
         require(isinstance(target, str) and target, "A route is required")
-        key = legacy_key or ident("key", q.get("key"))
+        key = internal_key or ident("key", q.get("key"))
         logical = "M-" + snapshot_id(self.actor, key)
         rel = ".ai/sync/sends/" + logical + ".json"
         text = q.get("body")
@@ -553,6 +553,8 @@ class Runtime:
                 "status": "PENDING",
                 "created_at": stamp,
             }
+            if main_mail:
+                meta["main_mail"] = True
             self.tx.put(inbox(sid) + "/" + bucket + "/" + did + ".md", doc(meta, text))
         saved = {
             "message_id": logical,
@@ -805,6 +807,9 @@ class Runtime:
             return {"recovered": True}
         if op != "publish-fact" or (q.get("actor") and q.get("level") != "L1"):
             self.authenticate()
+        if op in ("mailbox-bind", "mailbox-note", "mailbox-push", "mailbox-check"):
+            require(not q.get("blind"), "Keep the mailbox sealed during blind exploration")
+            return MainMailbox(self).dispatch()
         if op in ("worker-submit", "worker-status", "worker-result", "worker-steer",
                   "worker-steer-status", "worker-questions", "worker-suggestions", "steer-suggest",
                   "worker-fork-points", "worker-fork-preview", "worker-fork"):
@@ -936,6 +941,146 @@ class Runtime:
         raise ValueError("Unknown operation: " + op)
 
 
+class MainMailbox:
+    """Two opt-in project addresses. A push commits its deliveries and draft removals together."""
+
+    BASE = ".ai/sync/main"
+
+    def __init__(self, rt):
+        self.rt = rt
+        self.q = rt.req
+        self.agent = rt.session_meta(rt.actor)["agent"]
+        other = {"ASTRA": "GEMINI", "GEMINI": "ASTRA"}[self.agent]
+        self.slots_file = self.BASE + "/sessions.json"
+        self.slots = self.read(self.slots_file, {})
+        self.peer = self.slots.get(other)
+        self.outbox = self.BASE + "/outboxes/" + self.agent
+        self.history = self.BASE + "/operations/" + rt.actor
+
+    def read(self, rel, default=None):
+        path = self.rt.path(rel)
+        return json.loads(path.read_bytes()) if path.is_file() else default
+
+    def dispatch(self):
+        op = self.q["op"]
+        if op == "mailbox-bind":
+            return self.bind()
+        require(self.slots.get(self.agent) == self.rt.actor, "Designate this chat as its project's main session first")
+        if op == "mailbox-note":
+            return self.note()
+        if op == "mailbox-push":
+            return self.push()
+        return self.check()
+
+    def bind(self):
+        previous = self.slots.get(self.agent)
+        if previous != self.rt.actor:
+            require(self.q.get("replace") == previous,
+                    f"Main {self.agent} is {previous}; replace only after an explicit user choice")
+            if previous:
+                pending = self.rt.path(self.outbox + "/pending")
+                require(self.q.get("carry_pending") is True or not any(pending.glob("*/*.json")),
+                        "Previous main has unsent updates; push first or explicitly carry_pending")
+            self.slots[self.agent] = self.rt.actor
+            self.rt.tx.put(self.slots_file, packed(self.slots))
+        return {"agent": self.agent, "main": self.rt.actor, "peer": self.peer}
+
+    def scope(self):
+        task, ws = self.q.get("task"), self.q.get("ws")
+        bucket = area(task, ws)
+        if task is not None or ws is not None:
+            require(bucket != "PROJECT" and self.q.get("level") in ("L2", "L3"),
+                    "Name the selected task/workstream with L2 or L3")
+            require(self.rt.path(tfile(task, ws)).is_file(), "Unknown mailbox task/workstream")
+        return bucket
+
+    def note(self):
+        scope = self.scope()
+        key = ident("key", self.q.get("key"))
+        topic, body = self.q.get("topic"), self.q.get("body")
+        require(isinstance(topic, str) and topic.strip() and len(topic) <= 200 and len(topic.splitlines()) == 1,
+                "Supply a stable single-line topic for this artifact, decision or finding")
+        require(isinstance(body, str) and body.strip() and len(body.encode()) <= 8192,
+                "Supply a short, self-contained update (up to 8 KiB)")
+        kind = self.q.get("kind", "change")
+        require(kind in ("change", "decision", "proposal", "finding", "question"), "Unknown mailbox update kind")
+        entry = {"topic": topic.strip(), "kind": kind, "body": body.strip(), "recorded_by": self.rt.actor,
+                 "task": self.q.get("task"), "ws": self.q.get("ws")}
+        signature = sha(packed(entry))
+        operation = self.history + "/notes/" + snapshot_id(key) + ".json"
+        prior = self.read(operation)
+        if prior is not None:
+            require(prior == signature, "Note key already used for a different update")
+            return {"state": "already_recorded"}
+        leaf = "/" + scope + "/" + snapshot_id(entry["topic"]) + ".json"
+        pending = self.outbox + "/pending" + leaf
+        last = self.read(self.outbox + "/sent" + leaf)
+        unchanged = self.peer is not None and last == {"signature": signature, "recipient": self.peer}
+        if unchanged:
+            if self.rt.path(pending).exists():
+                self.rt.tx.put(pending, None)  # A revision reverted to the last delivered state.
+        else:
+            self.rt.tx.put(pending, packed(entry))
+        self.rt.tx.put(operation, packed(signature))  # A delayed retry cannot revive a superseded draft.
+        return {"state": "unchanged" if unchanged else "pending", "scope": scope}
+
+    def push(self):
+        require(self.q.get("task") is None and self.q.get("ws") is None,
+                "A mailbox push delivers the already prepared updates across their original scopes")
+        key = ident("key", self.q.get("key"))
+        operation = self.history + "/pushes/" + snapshot_id(key) + ".json"
+        receipt = self.read(operation)
+        if receipt is not None:
+            return receipt
+        pending = self.rt.path(self.outbox + "/pending")
+        groups = {}
+        for path in sorted(pending.glob("*/*.json")):
+            rel = path.relative_to(pending).as_posix()
+            entry = self.read(self.outbox + "/pending/" + rel)
+            scope = area(entry["task"], entry["ws"])
+            require(rel == scope + "/" + snapshot_id(entry["topic"]) + ".json", "Misfiled mailbox draft")
+            groups.setdefault(scope, []).append((rel, entry))
+        receipt = {"state": "empty", "sender": self.rt.actor, "batches": []}
+        if groups:
+            require(self.peer and self.rt.session_meta(self.peer)["open"],
+                    "Designate an open main session in the other CLI; all updates remain pending")
+            receipt.update(state="delivered", recipient=self.peer)
+        for scope, entries in groups.items():
+            first = entries[0][1]
+            body = "\n\n".join(f"[{e['kind']}, {e['recorded_by']}] {e['topic']}\n{e['body']}" for _, e in entries)
+            request = {"target": "SESSION:" + self.peer, "type": "UPDATE", "task": first["task"],
+                       "ws": first["ws"], "body": body}
+            sent = self.rt.send("main:" + snapshot_id(key, scope), request=request, main_mail=True)
+            receipt["batches"].append({"scope": scope, "updates": len(entries), "delivery": sent["deliveries"][self.peer]})
+            for rel, entry in entries:
+                self.rt.tx.put(self.outbox + "/sent/" + rel,
+                               packed({"signature": sha(packed(entry)), "recipient": self.peer}))
+                self.rt.tx.put(self.outbox + "/pending/" + rel, None)
+        self.rt.tx.put(operation, packed(receipt))
+        return receipt
+
+    def check(self):
+        selected = {"PROJECT", self.scope()}
+        if self.q.get("task"):
+            selected.add(self.q["task"])
+        messages, other = [], {}
+        for item in sorted(self.rt.path(inbox(self.rt.actor)).glob("*/D-*.md")):
+            path = self.rt.path(item.relative_to(self.rt.root))
+            meta = header(path)
+            scope = area(meta["task_id"], meta["workstream_id"])
+            require(meta["to_session"] == self.rt.actor and path.parent.name == scope, "Misfiled mailbox delivery")
+            # A prior main's already-delivered batch remains visible after a role change.
+            if not meta.get("main_mail") and (meta["from_session"] != self.peer or
+                                              meta["target"] != "SESSION:" + self.rt.actor):
+                continue
+            if scope in selected:
+                messages.append({"meta": meta, "body": content(path)})
+            else:
+                other[scope] = other.get(scope, 0) + 1
+        messages.sort(key=lambda item: (item["meta"]["created_at"], item["meta"]["delivery_id"]))
+        return {"messages": messages, "other_scopes": other}
+
+
 def legacy(rt):
     """Inventory runs only on operator request. Old markdown had no guaranteed entry delimiter."""
     q = rt.req
@@ -1056,7 +1201,7 @@ def legacy(rt):
     return rec
 
 
-READS = {"context", "sessions", "notifications", "legacy-preview", "delivery-status", "transfer-preview",
+READS = {"context", "sessions", "notifications", "mailbox-check", "legacy-preview", "delivery-status", "transfer-preview",
          "worker-status", "worker-result", "worker-steer-status", "worker-questions", "worker-suggestions",
          "worker-fork-points", "worker-fork-preview"}
 

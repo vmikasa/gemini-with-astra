@@ -50,6 +50,7 @@ def build(root):
         "sync/sends",
         "sync/inboxes",
         "sync/receipts",
+        "sync/main",
         "runtime-v2.transaction",
     ):
         path = under(root, ".ai/" + name)

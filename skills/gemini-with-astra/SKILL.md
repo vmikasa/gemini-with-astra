@@ -19,6 +19,8 @@ Replacing this Skill updates installed templates. A v0.1.1 project requires an e
 
 ## After initialization
 
+For “这是本项目的主会话”, “推送到信箱” or “查看信箱”, follow “Main-session mailbox” in `assets/PROTOCOL.md`. Older initialized projects may have generated helpers and resident rules that predate these commands. When explicitly using this updated Skill in such a chat, load the mailbox instructions from its `assets/RESIDENT.md` and use the bundled `scripts/coord.py --root <checkout>` if the project coordinator lacks `mailbox-bind`. Each designated main needs the updated instructions to stage changes across turns.
+
 This local development build on v0.2.1 includes the optional read-only review Worker. The v0.2.1 release tag predates this feature.
 
 For review delegation in either direction, honor the user's choice of existing peer session or fresh Worker. Ask once if unspecified. For a Worker or a correction, read “Asynchronous Astra review” and “Steer and scoped suggestions” in `assets/PROTOCOL.md`. Use the generated project coordinator if its sibling `worker_control.py` exists. Older v0.2.1 projects can use this Skill's `scripts/coord.py --root <checkout>` with their existing state.
