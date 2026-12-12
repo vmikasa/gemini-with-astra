@@ -47,6 +47,12 @@ class SkillTest(unittest.TestCase):
     def manifest(self):
         return json.loads((self.repo / ".ai/dual-collab.json").read_text(encoding="utf-8"))
 
+    def test_mailbox_is_loaded_on_demand_and_can_be_imported_first(self):
+        for source in ("import coord, sys; assert 'main_mailbox' not in sys.modules",
+                       "import main_mailbox, coord; assert main_mailbox.MainMailbox.BASE"):
+            subprocess.run([sys.executable, "-B", "-c", source], cwd=PACKAGE / "scripts",
+                           check=True, env=self.env)
+
     def test_package_identity_and_progressive_templates(self):
         self.env["ASTRA_CODEX_BIN"] = str(self.base / "absent-cli.exe")
         result = self.init()
@@ -54,7 +60,10 @@ class SkillTest(unittest.TestCase):
         self.assertEqual(manifest["skill"], "gemini-with-astra")
         self.assertEqual(manifest["version"], "0.2.0")
         self.assertEqual(manifest["release"], "0.3.0")
-        self.assertIn("main-mailbox", manifest["capabilities"])
+        self.assertTrue({"main-mailbox", "explorer", "project-overview", "incremental-mailbox"}
+                        .issubset(manifest["capabilities"]))
+        for name in ("worker_explorer.py", "main_mailbox.py", "project_context.py"):
+            self.assertIn("docs/" + name, manifest["required"])
         self.assertIn("0.3.0 | project release 0.3.0 | data format 0.2.0", result)
         self.assertIn("Worker backend codex: ASTRA_CODEX_BIN", result)
         self.assertIn("CLI ACTIVATION UNVERIFIED", result)

@@ -15,7 +15,7 @@ Use `python -B scripts/setup.py status --root <primary>` for static diagnostics.
 
 ## Existing projects
 
-Preview a legacy migration with `python -B scripts/upgrade.py --root <primary>`. Explain differences, backups and any drift. Apply with `--apply` only after user approval and pausing old writers. Keep ambiguous legacy messages pending until the user identifies the recipients. See [recovery](assets/protocols/recovery.md).
+Preview an upgrade with `python -B scripts/upgrade.py --root <primary>`. Include `--rollback` to preview restoring the backup instead. Explain differences, backups and any drift. Apply the selected operation with `--apply` only after user approval and pausing writers. Keep ambiguous legacy messages pending until the user identifies the recipients. See [recovery](assets/protocols/recovery.md).
 
 ## Everyday work
 

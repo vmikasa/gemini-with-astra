@@ -654,7 +654,8 @@ class Runtime:
                 out["task"] = self.read_work(task)
             else:
                 require(self.path(tfile(task, ws)).is_file(), "Unknown task/workstream")
-            names = self.streams(task) if level == "L2" and not ws else []
+            # Ownership must not turn a task-only blind brief into a stream read.
+            names = self.streams(task) if level == "L2" and not ws and not q.get("blind") else []
             if not ws and names:
                 mine = [n for n in names if self.actor and self.record(task, n)["owner"] == self.actor]
                 if len(mine) == 1:
@@ -702,6 +703,7 @@ class Runtime:
         )
         saved = {"delivery": did, "area": bucket, "handled_at": utc(), "outcome": evidence}
         self.tx.put(receipt, packed(saved))
+        from main_mailbox import MainMailbox
         MainMailbox.archive(self, m, rel)
         self.tx.put(rel, None)
         return saved
@@ -865,6 +867,7 @@ class Runtime:
         if op == "recover":
             return {"recovered": True}
         if op.startswith("mailbox-"):
+            from main_mailbox import MainMailbox
             return MainMailbox(self).dispatch()
         if op in ("worker-submit", "worker-status", "worker-result", "worker-steer", "worker-cancel",
                   "worker-steer-status", "worker-questions", "worker-suggestions", "steer-suggest",
@@ -891,6 +894,7 @@ class Runtime:
             self.tx.put(rel, data)
             return {"file": rel, "sha256": sha(data)}
         if op == "delivery-status":
+            from main_mailbox import MainMailbox
             logical = "M-" + snapshot_id(self.actor, ident("key", q.get("key")))
             sent = json.loads(self.path(".ai/sync/sends/" + logical + ".json").read_bytes())
             states = {}
@@ -998,9 +1002,6 @@ class Runtime:
         if op.startswith("legacy-"):
             return legacy(self)
         raise ValueError("Unknown operation: " + op)
-
-
-from main_mailbox import MainMailbox
 
 
 def legacy(rt):
@@ -1147,6 +1148,11 @@ def run(primary, code, request):
     )
     if request.get("level") == "L1":
         require(op in ("context", "publish-fact"), "L1 never uses an actor or inbox")
+        # L1 never looks up a session. Only old clients' stateless SPEC/DECISIONS
+        # reads can carry an unused actor. Never open a new overview in that case.
+        if request.get("actor") and not request.get("blind"):
+            require(op == "context" and "project_view" not in request,
+                    "Use anonymous L1 for project background or select the registered exploration scope")
     manifest = json.loads(under(primary, ".ai/dual-collab.json").read_bytes())
     require(
         manifest.get("version") == VERSION and Path(manifest["root"]) == primary,
@@ -1188,7 +1194,10 @@ def main():
         req = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
         require(isinstance(req, dict), "Request must be a JSON object")
         result = run(root, code, req)
-        print(json.dumps(result, ensure_ascii=True, indent=2))
+        if req.get("op") == "context" and ("level" not in req or "project_view" in req):
+            sys.stdout.buffer.write(packed(result) + b"\n")
+        else:
+            print(json.dumps(result, ensure_ascii=True, indent=2))
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as err:
         print("ERROR:", err, file=sys.stderr)
         return 2

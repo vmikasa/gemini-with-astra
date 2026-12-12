@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -84,9 +85,9 @@ class UpgradeTests(unittest.TestCase):
         }
         self.source = json.loads((self.root / setup.MANIFEST).read_bytes())
 
-    def up(self, apply):
+    def up(self, apply, rollback=False):
         with contextlib.redirect_stdout(io.StringIO()):
-            return upgrade.execute(self.root, apply)
+            return upgrade.execute(self.root, apply, rollback)
 
     def contents(self):
         return {
@@ -110,6 +111,126 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.up(True), 0)
         self.assertEqual(self.contents(), unchanged)
         self.assertEqual(coord.run(self.root, self.root, {"op": "context", "level": "L1"})["level"], "L1")
+
+    def baseline_v2(self, mode="private", bridge=False):
+        # Build the historical layout without depending on a Git checkout or current release templates.
+        def legacy_files(mode, code):
+            folder = "docs/" if mode == "private" else ".ai/docs/"
+            return setup.wrapped(f"Previous resident rules\nActivation code: `{code}`"), {
+                folder + "DUAL-COLLAB.md": b"Previous protocol\r\n",
+                folder + "dual-collab-snapshot.py": b"# Original snapshot\n",
+                folder + "dual-collab.py": b"# Original runtime\n",
+            }
+
+        if mode == "private" or bridge:
+            (self.root / "AGENTS.md").write_bytes(b"# Keep my project rules\r\n")
+        with patch.object(setup, "runtime_bundle", legacy_files), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.init(self.root, mode, bridge), 0)
+        manifest = self.root / setup.MANIFEST
+        old = json.loads(manifest.read_bytes())
+        for key in ("release", "skill", "capabilities"):
+            del old[key]
+        old["ignored"] = [rel for rel in old["ignored"] if not rel.endswith("/PROJECT.md")]
+        manifest.write_bytes(coord.packed(old))
+        # Existing addresses, pending messages and research records must survive byte-for-byte.
+        actor = coord.run(self.root, self.root, {"op": "register", "agent": "ASTRA"})["actor"]
+        coord.run(self.root, self.root, {"op": "send", "actor": actor, "key": "existing",
+                                        "target": "PROJECT", "body": "retained pending notice"})
+        for path in (".ai/tasks/T456.md", ".ai/workspaces/existing.json", ".ai/worker-runs/session/job/result.md",
+                     ".ai/upgrades/0.1.1-to-0.2.0/complete", ".ai/sync/to-gemini.md"):
+            dest = self.root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"previous record\r\n")
+        self.original = self.contents()
+        self.source = old
+
+    def verify_restored(self):
+        restored = {name: data for name, data in self.contents().items()
+                    if not name.is_relative_to(Path(upgrade.ARCHIVE))}
+        self.assertEqual(restored, self.original)
+        self.assertTrue((self.root / upgrade.ARCHIVE / "original" / setup.MANIFEST).is_file())
+
+    def test_v2_private_existing_state_and_resumable_restore(self):
+        self.baseline_v2()
+        self.assertEqual(self.up(False), 0)
+        self.assertEqual(self.contents(), self.original)
+        self.assertEqual(self.up(True), 0)
+        new = json.loads((self.root / setup.MANIFEST).read_bytes())
+        self.assertEqual(new["release"], setup.RELEASE)
+        self.assertEqual(new["code"], self.source["code"])
+        self.assertIn("docs/protocols/project.md", new["required"])
+        self.assertTrue((self.root / "AGENTS.md").read_bytes().startswith(b"# Keep my project rules\r\n"))
+        for path, data in self.original.items():
+            if path.parts[0] == ".ai" and path != Path(setup.MANIFEST):
+                self.assertEqual((self.root / path).read_bytes(), data)
+        current = self.contents()
+        self.assertEqual(self.up(True), 0)
+        self.assertEqual(self.up(False, rollback=True), 0)
+        self.assertEqual(self.contents(), current)
+        atomic = setup.atomic
+
+        def interrupt(path, data, before):
+            if path.name == "dual-collab.py":
+                raise OSError("Interrupted rollback")
+            return atomic(path, data, before)
+
+        with patch.object(setup, "atomic", interrupt), self.assertRaises(OSError):
+            self.up(True, rollback=True)
+        self.assertEqual(self.up(True, rollback=True), 0)
+        self.verify_restored()
+        self.assertEqual(self.up(True, rollback=True), 0)
+        self.verify_restored()
+        self.assertEqual(self.up(True), 0)
+
+    def test_v2_local_bridge_retains_global_entries_and_custom_project_rules(self):
+        self.baseline_v2("local", bridge=True)
+        personal = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        self.assertEqual(self.up(True), 0)
+        self.assertTrue((self.root / ".ai/docs/protocols/worker.md").is_file())
+        self.assertEqual((self.root / "AGENTS.md").read_bytes(), self.original[Path("AGENTS.md")])
+        self.assertEqual(self.up(True, rollback=True), 0)
+        self.verify_restored()
+        self.assertEqual(personal, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
+
+    def test_v2_local_rollback_guards_new_records_and_generated_drift(self):
+        self.baseline_v2("local")
+        self.assertEqual(self.up(True), 0)
+        file = self.root / ".ai/docs/protocols/mailbox.md"
+        before = file.read_bytes()
+        file.write_bytes(b"user changes")
+        current = self.contents()
+        with self.assertRaisesRegex(ValueError, "Source changed"):
+            self.up(True, rollback=True)
+        self.assertEqual(self.contents(), current)
+        file.write_bytes(before)
+        coord.run(self.root, self.root, {"op": "register", "agent": "GEMINI"})
+        current = self.contents()
+        with self.assertRaisesRegex(ValueError, "state changed"):
+            self.up(True, rollback=True)
+        self.assertEqual(self.contents(), current)
+
+    def test_legacy_rollback_preserves_all_original_bytes(self):
+        self.baseline()
+        self.assertEqual(self.up(True), 0)
+        self.assertEqual(self.up(True, rollback=True), 0)
+        self.verify_restored()
+
+    def test_v2_refuses_unmanaged_files_or_live_worker(self):
+        self.baseline_v2()
+        job = self.root / ".ai/worker-reviews/session/task/job.sqlite"
+        job.parent.mkdir(parents=True)
+        with contextlib.closing(sqlite3.connect(job)) as db, db:
+            db.execute("CREATE TABLE review(state TEXT)")
+            db.execute("INSERT INTO review VALUES ('running')")
+        with self.assertRaisesRegex(ValueError, "active Worker"):
+            self.up(True)
+        with contextlib.closing(sqlite3.connect(job)) as db, db:
+            db.execute("UPDATE review SET state='completed'")
+        (self.root / "docs/worker_control.py").write_bytes(b"# custom user file")
+        current = self.contents()
+        with self.assertRaisesRegex(ValueError, "Existing destination"):
+            self.up(True)
+        self.assertEqual(self.contents(), current)
 
     def test_private_preview_and_preserve(self):
         self.baseline()

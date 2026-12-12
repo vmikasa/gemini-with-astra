@@ -61,6 +61,17 @@ class BlindTests(unittest.TestCase):
         self.assertFalse(any("/checkpoints/" in p or "/inboxes/" in p for p in opened))
         self.assertEqual(len(self.call("notifications", self.a, level="L2", explicit_notifications=True)), 1)
 
+    def test_task_only_seal_never_selects_an_owned_stream_or_attached_overview(self):
+        self.p.stream("WS-X", self.a)
+        self.call("blind-begin", self.a, **self.scope)
+        with self.p.observe() as paths:
+            out = self.call("context", self.a, task="T001")
+            self.assertNotIn("workstream", out)
+            with self.assertRaisesRegex(ValueError, "anonymous"):
+                self.call("context", self.a)
+            self.assertEqual(self.call("context", self.a, blind=True)["project"], {})
+        self.assertFalse(any("/workstreams/" in p or "README.md" in p for p in paths))
+
     def test_scope_boundaries_for_an_exploration(self):
         self.p.stream("WS-X", self.a)
         self.p.stream("WS-Y", self.p.b)

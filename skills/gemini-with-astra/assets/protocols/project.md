@@ -2,7 +2,7 @@
 
 For ordinary research start with the existing README, experiment index, code, configurations and relevant results. Prefer primary evidence. If a compact overview adds value and the user authorizes maintenance, keep it in `@PROJECT@`. Update at meaningful milestones. Link the current objective and baseline to dated run IDs, configurations, reproducible observations, limitations, unresolved questions and evidence locations. Separate observations from proposed explanations. Keep peer ideas out of neutral materials. Use only expressly authorized evidence in blind work.
 
-Use `context` with no level for a short L1 overview. Supply `task` to select L2 or `from` for explicit L3 resumption. Ordinary L1 needs no registration. An overview includes available document prefixes and sampled headings, within 4 KiB. Follow `next_offset` in characters with the same document to continue. For implementation always consult the relevant constraints. Use the exact section title for an unambiguous heading. A project overview uses README.md if PROJECT.md is absent.
+Use `context` without a level or actor for a short L1 overview. Supply `task` to select L2 or `from` for explicit L3 resumption. Ordinary L1 needs no registration. During a sealed exploration stay in the selected scope and skip project overviews. An overview includes available document prefixes and sampled headings, within 4 KiB. Follow `next_offset` in characters with the same document to continue. For implementation always consult the relevant constraints. Use the exact section title for an unambiguous heading. A project overview uses README.md if PROJECT.md is absent.
 
 ```json
 {"op":"context","workspace":"readonly"}

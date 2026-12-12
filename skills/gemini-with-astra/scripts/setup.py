@@ -139,27 +139,26 @@ def runtime_bundle(mode, code):
             text = text.replace(placeholder, value)
         return text
 
-    files = {f"{docs}/DUAL-COLLAB.md": render(ASSETS / "PROTOCOL.md").encode()}
-    for topic in sorted((ASSETS / "protocols").glob("*.md")):
-        files[f"{docs}/protocols/{topic.name}"] = render(topic).encode()
+    index = render(ASSETS / "PROTOCOL.md")
+    files = {f"{docs}/DUAL-COLLAB.md": index.encode()}
+    # The index is also our manifest of topics. A missing target fails before any project write.
+    topics = set(re.findall(r"\((protocols/[a-z0-9_-]+\.md)\)", index))
+    if not topics:
+        raise RuntimeError("Missing topic list in the collaboration protocol")
+    for topic in sorted(topics):
+        files[f"{docs}/{topic}"] = render(ASSETS / topic).encode()
     modules = {"coord.py": "dual-collab.py", "snapshot.py": "dual-collab-snapshot.py"}
-    for name in ("astra_worker.py", "worker_control.py", "worker_fork.py", "worker_artifacts.py"):
+    for name in ("astra_worker.py", "worker_control.py", "worker_fork.py", "worker_artifacts.py",
+                 "main_mailbox.py", "project_context.py", "worker_explorer.py"):
         modules[name] = name
-    for name in ("main_mailbox.py", "project_context.py", "worker_explorer.py"):
-        if (SCRIPTS / name).is_file():
-            modules[name] = name
     for source, destination in modules.items():
         files[f"{docs}/{destination}"] = (SCRIPTS / source).read_bytes()
     return wrapped(render(ASSETS / "RESIDENT.md")), files
 
 
-def runtime_metadata(files):
-    names = {Path(path).name for path in files}
-    capabilities = ["scoped-context", "main-mailbox", "packet", "steer", "fork", "artifact"]
-    for module, feature in (("project_context.py", "project-overview"),
-                            ("main_mailbox.py", "incremental-mailbox"), ("worker_explorer.py", "explorer")):
-        if module in names:
-            capabilities.append(feature)
+def runtime_metadata():
+    capabilities = ["scoped-context", "sealed-exploration", "main-mailbox", "incremental-mailbox",
+                    "project-overview", "packet", "steer", "fork", "artifact", "explorer"]
     return {"skill": SKILL, "release": RELEASE, "version": VERSION, "capabilities": capabilities}
 
 
@@ -205,7 +204,7 @@ def status(root):
         checked = {Path(e["path"]).as_posix() for e in m["checks"] if "sha256" in e}
         if not set(files).issubset(checked.intersection(m["required"])):
             errors.append("Incomplete managed file inventory")
-        if any(m.get(key) != value for key, value in runtime_metadata(files).items()):
+        if any(m.get(key) != value for key, value in runtime_metadata().items()):
             errors.append("Runtime metadata mismatch")
     if m.get("root") != str(root):
         errors.append("Manifest belongs to a different root; reinitialize only after inspecting old state")
@@ -307,7 +306,7 @@ def init(root, mode, allow_bridge):
             raise RuntimeError("Local mode needs exact-root global bridge; explicit user permission required. "
                                f"Would append a guarded block to {codex_bridge} and create {agy_bridge}. "
                                "No project files have been changed. Rerun with --allow-global-bridge only after consent.")
-    m = {**runtime_metadata(files), "root":str(root), "mode":mode, "entry":"bridge" if bridge else "root", "code":code,
+    m = {**runtime_metadata(), "root":str(root), "mode":mode, "entry":"bridge" if bridge else "root", "code":code,
          "checks":[], "required":[*files, ".ai/runtime-v2.lock"], "ignored":[MANIFEST, ".ai/tasks/T001.md", ".ai/runtime-v2.lock"], "versionable":[]}
     writes = []
     def queue(p, data, old):

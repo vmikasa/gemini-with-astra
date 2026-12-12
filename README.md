@@ -1,52 +1,63 @@
 # Gemini with Astra
 
-在同一个 Git 项目里，你可以和 Gemini 谈清需求，让 Astra 实现，再请 Gemini 从实际使用者的角度验收。也可以直接找 Astra 质疑方案，或新开一个聊天独立做小事。交给已有 Astra 主会话时，按地址投递，由你切换 CLI。只需第二份技术判断时，Gemini 可以按你的选择另开全新的只读 Worker，你继续讨论，按需取回审查原文。[后台审查示例](COLLABORATION-GUIDE.md#worker)
+**在一个 Git 项目里，直接和你想找的 Agent 工作。** 你可以一直和 Astra 设计实验、跑测试，偶尔请 Gemini 读项目材料，独立提一个思路。日常工作直接开始，无需选上下文级别、登记会话或维持两个终端。需要另一方参与时再发起交接、开 Worker 或收发信箱。
 
 **第一次使用**，先按下文安装并启用。**已经装好，想知道眼前的事怎么做**，直接看[《人与 Agent 协作场景手册》](COLLABORATION-GUIDE.md)。手册有可复制的对话，包括需求还很模糊、两个 Codex 并行、科研复现、盲审、返工、恢复旧工作和处理历史消息。
 
 **经常在两个主会话之间切换**，在选定的 Codex 和 agy 聊天中各说一次“这是本项目的主会话”。之后，离开哪一端就在那边说“推送到信箱”，回到另一端说“查看信箱”。两端都能收发，无需记住会话编号。新主会话默认在推送时整理可核实的多轮进展。经常切换时可以说“持续暂存重要变化，等我说推送再发”。[两个主会话的使用示例](COLLABORATION-GUIDE.md#main-mailbox)
 
-信箱功能需要两端加载含“推送到信箱”的常驻规则，并使用支持 `mailbox-bind` 的协调脚本。已有项目生成的规则和脚本独立于 Skill 安装包。项目仍用旧副本时，可在两个聊天里分别显式调用新版 Skill，说“请使用这个版本的主会话信箱规则和协调脚本”。
+**偶尔借用项目背景**，换到另一端说“先看实验索引和原始结果，独立分析下一步该做什么，先别看其他人的方案”。如果希望长期保留研究进度，可让 Agent 在重要节点维护简短的 `PROJECT.md`，记录基线、可复核的观察、局限和证据位置。已有合适的索引就直接使用。[科研场景](COLLABORATION-GUIDE.md#research)
 
-**需要 Astra 自己把图画出来**，可以对 Gemini 说：“另开产物 Worker，用这份数据画五张论文插图。每张交付可编辑 SVG 和 PNG，逐张看过再交付。把作业目录发给我。” 每个作业都有自己的输入、草稿和成品，主会话可以继续工作。[产物 Worker 使用示例](COLLABORATION-GUIDE.md#artifact-worker)
+**要一份独立判断或一批成品**，先指定已有主会话或新 Worker。Gemini 委派新 Astra Worker 时，按目标和授权选择能力。你可以继续讨论，按需查进度、取原文或取消。[后台审查](COLLABORATION-GUIDE.md#worker) · [论文插图](COLLABORATION-GUIDE.md#artifact-worker)
+
+| 你对 Gemini 说 | 采用的方式 | 交付 |
+| --- | --- | --- |
+| “另开 Astra Worker，在 src 和 experiments 里自己找出可能影响指标的配置。” | Explorer，只读检索获准范围 | 原始判断、查阅文件、指纹和变化记录 |
+| “只让新 Worker 根据这两份材料盲审。” | Packet，输入固定 | 仅依据所给证据的审查原文 |
+| “让新 Worker 查实验记录并画五张论文插图，逐张看过后交付 SVG 和 PNG。” | Artifact，在获准范围内检索，或只用指定快照 | 独立目录、脚本、图件与哈希清单 |
+
+制作文件不会自动增加读取权限。主项目整合另行授权。反向委派 Gemini Worker 目前支持固定材料审查。
 
 **审查进行中也可以补充约束。** 在 Gemini 中说“另开可实时纠偏的只读 Astra Worker”。之后确认的新要求可以送入同一轮。在 Astra 中也可以发起独立的 Gemini Worker 审查；给它的补充建议会标记为“待处理”，由你决定是否跟进。给已有主会话的建议只进入指定任务的收件箱。[双向纠偏示例](COLLABORATION-GUIDE.md#steer)
 
-**想让 Astra 比较 A 和 B**，派单时可以说“为这个 Worker 保存可分叉历史”。之后选审查开始前的节点，让 B 独立看材料；或选审查完成后的节点，让 B 挑战 A 的结论。旧作业也可以把你选定的材料交给全新 Worker。[Fork 使用示例](COLLABORATION-GUIDE.md#fork)
+**想让 Astra 比较 A 和 B**，派单时可以说“仅给指定材料，为这个只读审查 Worker 保存可分叉历史”。之后选审查开始前的节点，让 B 独立看材料；或选审查完成后的节点，让 B 挑战 A 的结论。Explorer 只提供作业实际保存的可选材料，不继承检索权限。Artifact 不支持分叉。[Fork 使用示例](COLLABORATION-GUIDE.md#fork)
 
 两个 Agent 都可以发起任务、质疑前提和提出方案。如何在交接时保住这种独立性，以及用户如何直接听到双方的意见，见[《协作设计哲学》](DESIGN-PHILOSOPHY.md)。
 
-| 谁 | 通常关注什么 | 谁做决定 |
+| 身份 | 可以从哪里开始 | 如何分工 |
 | --- | --- | --- |
-| GEMINI · Antigravity CLI（`agy`） | 发现真实意图、澄清需求、发散探索、界面与交互体验，检查交付是否解决了原问题 | 可以实现、审查，也可以质疑指标 |
-| ASTRA · Codex CLI | 复杂推理、架构、算法、工程实现、排错和客观验证 | 可以提出产品方案、挑战目标，也可以独立完成任务 |
-| 你 | 选择这次聊天可以读哪些背景，决定何时邀请另一方，确认重要取舍和最终效果 | 已指定的 Owner 和 Reviewer 优先；日常分工可交给 Agent |
+| GEMINI · Antigravity CLI（`agy`） | 例如梳理意图、提出创意、设计体验、评估实际效果 | 也可以独立实现、质疑指标或审查代码 |
+| ASTRA · Codex CLI | 例如定义研究问题、设计方案、跑实验、开发与验证 | 也可以独立探索产品、写作或做体验评审 |
+| 你 | 选择工作方式、证据范围、何时邀请另一方 | 决定关键取舍和最终验收，可随时直接找任一方 |
 
-协作身份取决于当前 CLI。同一 CLI 内换模型会保留身份。v0.2.0 把旧版两只按身份共用的邮箱改为按 Session、Task 和 Workstream 投递，一台机器上可以同时有多扇 Astra 或 Gemini 窗口。
+身份跟随 CLI，同一 CLI 内换模型会保留身份。双方能力倾向可以按项目调整。谁负责交付、是否需要独立评审取决于当前任务和你的指定。
 
 ## 安装到两个 CLI
 
 准备 Git 和 Python 3.9+。Git 需支持 `git rev-parse --path-format=absolute` 及 `git worktree list --porcelain -z`。在任一已有 CLI 中，复制整段交给 Agent。
 
 ```text
-请从 https://github.com/vmikasa/gemini-with-astra 获取 main 分支，记录提交号，并确认 Skill 包含 scripts/astra_worker.py、scripts/worker_control.py 和 scripts/worker_fork.py。main 提供异步 Worker、Steer 和 Astra Fork。如果我明确指定 v0.2.1，请改用该标签安装当时的主会话交接版本。
+请从我指定的本地源码，或 https://github.com/vmikasa/gemini-with-astra 获取目标版本，记录提交号。
+用包内 python -B scripts/setup.py --version 核对 gemini-with-astra 0.3.0。找不到该版本先报告。
 在临时目录检查 skills/gemini-with-astra/，根部应直接有 SKILL.md 和 LICENSE，
 并有 agents/、assets/、scripts/。把这一份分别安装到
 Codex CLI 的 ~/.agents/skills/gemini-with-astra/
 和 Antigravity CLI 的 ~/.gemini/config/skills/gemini-with-astra/。
-先比较已有副本。完全相同就保留，有差异就列出路径与版本，等我确认备份和覆盖。
+先检查两个目标和同级旧名 gemini-with-gpt。相同就保留，有差异或旧名仍在时先报告版本、文件差异和路径。
+经我同意后，把需替换或停用的包完整备份到两个 Skill 搜索目录之外，避免重复发现。
+验证新副本后再完成切换，若一端失败就恢复原状。检查 agents/openai.yaml 保持显式调用。
 按相对路径和逐文件 SHA256 比较来源及两份安装。仓库 README、使用手册和 tests/ 留在安装目录外。
 这一步只安装 Skill，不初始化或升级项目，也不改用户级规则或 CLI 配置。
 ```
 
 安装后分别开一个新聊天，验证 Skill 发现。这里只需要读取 Skill 自身的说明。
 
-v0.2.1 更新了交接模板和验收记录措辞，项目状态文件沿用 v0.2.0 格式。更新 Skill 安装目录只会更新供以后生成的模板和脚本。已经初始化的项目继续使用项目内的副本。需要在旧项目采用新措辞时，请 Agent 先只读比较已生成的常驻规则、协议和协调脚本，保留项目定制后再决定是否同步。
+`setup.py --version` 报告安装包版本。项目内用 `setup.py status --root <主目录>` 检查生成版本、数据格式、文件和后端。v0.3.0 继续读写 v0.2.0 数据格式。安装新版不会刷新已有项目，激活码也只用于核对本次会话的规则加载。
 
 | 在哪里发 | 复制这句话 |
 | --- | --- |
-| Codex | `$gemini-with-astra 只读报告这份 Skill 的名称、版本，以及 L1/L2/L3 分别适合什么情况。不要执行脚本。` |
-| Antigravity | `/gemini-with-astra 只读报告这份 Skill 的名称、版本，以及 L1/L2/L3 分别适合什么情况。不要执行脚本。` |
+| Codex | `$gemini-with-astra 只读确认 Skill 名称、包版本及用途。可以运行包内 setup.py --version，不要初始化项目。` |
+| Antigravity | `/gemini-with-astra 只读确认 Skill 名称、包版本及用途。可以运行包内 setup.py --version，不要初始化项目。` |
 
 ## 为一个项目启用一次
 
@@ -65,7 +76,7 @@ $gemini-with-astra 用 local 模式为当前主工作副本启用协作。保留
 完成后报告静态检查结果，给我新聊天验证用的探针和预期激活码。
 ```
 
-换到 agy，把前缀改为 `/gemini-with-astra`。要版本化规则，把模式改为 `private`。**初始化输出的预期激活码留给自己核对。** 在同一目录的两个新聊天里各发一次下面这段；两端独立说出正确的码，才说明各自这次聊天加载到了项目规则。
+换到 agy，把前缀改为 `/gemini-with-astra`。要版本化规则，把模式改为 `private`。**首次初始化、升级或排查问题时**，在同一目录的两个新聊天里各发一次下面这段，自己核对预期激活码和规则来源。日常新聊天无需再发探针。
 
 ```text
 仅依据本次聊天已加载的项目规则，报告 Activation code、规则来源和跨 Agent 派单条件。
@@ -87,29 +98,37 @@ $gemini-with-astra 用 local 模式为当前主工作副本启用协作。保留
 
 ### 第一次实际交接
 
-1. **在 Gemini 澄清。** “L1。帮我明确账单页 CSV 应导出哪些行、金额如何显示、空结果怎么办。先把要我决定的问题列出来。” 你确认后再发起协作。
+1. **在 Gemini 澄清。** “帮我明确账单页 CSV 应导出哪些行、金额如何显示、空结果怎么办。先把要我决定的问题列出来。” 你确认后再发起协作。
 2. **取得接收地址。** 使用初始化后已加载常驻规则的目标 Codex 聊天；早已打开的聊天先显式重读项目入口，或另开新聊天。在目标窗口说“这次只办理可写的接收地址登记。为新任务登记一个 ASTRA Session，只告诉我公开 ID，等我给任务号再读。” 把这个短 ID 告诉发起方即可，长句柄留在它自己的聊天中。
 3. **在 Gemini 派单。** “我确认只导出筛选结果、金额两位小数、空结果只保留表头。把我的原话、输入样例和这三个条件写进共同契约，指定刚登记的 Astra 为 Owner，你负责审查。你建议复用页面表格的格式化器，就把理由另发为‘Gemini 候选’，由 Astra 验证和选型。给我任务编号。”
-4. **切回原 Codex 聊天。** “L2 T001。按契约实现，并用三个具体输入验证。记录代码版本或工作区指纹、输出样例和测试结果。” 用上一步拿到的实际编号。
-5. **回到 Gemini。** “L2 T001。先盲读契约，独立导出并比较结果，再看 Owner 的 Result。给我一份实际 CSV，并分别列出你和 Astra 的重要判断。” 三个条件都通过时，写“Reviewer Gemini 按契约通过”，附受检版本。你亲自打开文件并明确接受后，再记“用户确认该版本的导出结果”，附原话或出处。只有前一项时就只报前一项。
+4. **切回原 Codex 聊天。** “继续 T001。按契约实现，并用三个具体输入验证。记录代码版本或工作区指纹、输出样例和测试结果。” 用上一步拿到的实际编号。
+5. **回到 Gemini。** “评审 T001。先盲读契约，独立导出并比较结果，再看 Owner 的 Result。给我一份实际 CSV，并分别列出你和 Astra 的重要判断。” 三个条件都通过时，写“Reviewer Gemini 按契约通过”，附受检版本。你亲自打开文件并明确接受后，再记“用户确认该版本的导出结果”，附原话或出处。只有前一项时就只报前一项。
 
 **反向派单同样成立。** 你可以对 Astra 说：“我确认键盘用户必须能发现并恢复导出失败。把原话、复现步骤和焦点轨迹交给指定的 Gemini。你建议用弹窗，请另署名为‘Astra 候选’，由 Gemini 判断行内提示是否更合适。交付后你验证键盘路径，我来试用。”需要两份独立判断时，只先交付相同的问题、证据和硬约束，等用户要求揭示后再交换候选。[双向派单示例](COLLABORATION-GUIDE.md#handoff)
 
-## 已有 v0.1.1 项目如何升级
+## 升级与回退已有项目
 
 装上新版 Skill 后，旧项目仍保留旧常驻规则。请在旧项目的主工作副本里**先预览**。
 
 ```text
-$gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规则漂移、原邮箱、备份位置和计划更新的文件。
+$gemini-with-astra 对当前 v0.1.1 或 v0.2.x 项目运行只读升级预览，报告规则漂移、旧信箱、备份位置和计划更新的文件。
 先停在预览。等我确认旧版会话已停止写入并批准后，再应用升级并核对静态诊断。
 保留旧任务和两份 to-*.md 原文。未确定去向的消息留在 Legacy Pending。
 ```
 
-已确认某条旧消息属于 T001，只能据此归类。等你确定具体 Session 或明确要求面向该任务广播，再投递。仅有旧规则、缺少本机 manifest 的克隆需要先诊断来源。处理示例见[手册的升级与异常恢复部分](COLLABORATION-GUIDE.md#maintenance)。
+升级工具为包内 `python -B scripts/upgrade.py --root <主目录>`。默认预览，加 `--apply` 才写入。应用前先停旧会话和 Worker，核对受管理文件差异。保留项目材料、已有任务和信箱。v0.1.1 的旧消息若只知道任务编号，先归类，等确认具体会话或授权任务广播后再投递。缺少本机清单的克隆要先核对来源。
+
+```text
+请用 gemini-with-astra 的 upgrade.py --root <主目录> --rollback 只读预览回退。
+核对原始备份、当前文件和升级后新增的协作记录。有漂移先停下，保留新数据。
+等我批准且所有写入已暂停后，才用 --rollback --apply 恢复并核对原始哈希。
+```
+
+升级或回退中断后，先查明所处阶段，再按原方向继续。代码仓库的 Git 回退与目标项目的备份恢复分别处理。[迁移与故障处理](COLLABORATION-GUIDE.md#maintenance)
 
 ## 初始化与正式运行后的文件
 
-刚初始化时会有项目规则入口、协议、两个辅助脚本、本机清单、锁及 Git 排除项。下图把两种模式放在一起；其余文件在用到相关功能后才出现。日常让 Agent 通过项目协调工具按范围读取即可。
+刚初始化时会有项目规则入口、协议索引与分主题说明、运行脚本、本机清单、锁及 Git 排除项。下图把两种模式放在一起。其余文件在用到相关功能后才出现。
 
 ```text
 主工作副本/
@@ -117,21 +136,32 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
 ├── AGENTS.override.md                private 遇到已有非空覆盖文件时也补充规则
 ├── .gitignore                        private 在这里排除 /.ai/；local 使用 Git 的 info/exclude
 ├── docs/                             local 模式下这些文件位于 .ai/docs/
-│   ├── DUAL-COLLAB.md                派单、检查点、评审与消息协议
+│   ├── DUAL-COLLAB.md                协议索引
+│   ├── protocols/                    只读所需主题
+│   │   ├── project.md / runtime.md    项目证据、上下文范围和协调器调用
+│   │   ├── handoff.md / review.md     双向派单与验收
+│   │   ├── delivery.md / mailbox.md   定向投递、主会话信箱和回执
+│   │   ├── exploration.md             独立提案、封存与揭示
+│   │   ├── worker.md / steer.md       后台作业、文件交付与纠偏
+│   │   └── fork.md / recovery.md      分叉、恢复、接管与旧消息处理
 │   ├── dual-collab.py                协调工具，负责按范围读取与受控写入
-│   ├── astra_worker.py               异步只读审查的本地后台进程
+│   ├── project_context.py             概览、标题选取与分页
+│   ├── main_mailbox.py                主地址、同步策略、增量投递与历史
+│   ├── astra_worker.py                异步作业提交、进度、取消与原文回传
+│   ├── worker_explorer.py             按授权检索、取证和检查来源变化
 │   ├── worker_control.py             Worker 协议连接、轮次校验与纠偏回执
 │   ├── worker_fork.py                保存可分叉节点，核对继承范围及原生历史
 │   ├── worker_artifacts.py           隔离运行生成脚本、回传图像预览、校验交付文件
 │   ├── dual-collab-snapshot.py       计算未提交 Git 工作状态指纹
+│   ├── PROJECT.md                    可选研究概览或证据索引
 │   ├── SPEC.md                       已确认、当前有效的长期规格（按需）
 │   └── DECISIONS.md                  已批准的取舍、理由和依据（按需）
 └── .ai/
     ├── dual-collab.json              初始化模式、代码根、激活码及静态校验清单
     ├── runtime-v2.lock               本地协作进程锁
     ├── worker-reviews/               按发起会话、任务及工作流保存作业、纠偏回执和原文
-    ├── worker-runs/T001/W-…/         每个产物作业各占一个目录
-    │   ├── inputs/                   本次派单明确提供的只读文件快照
+    ├── worker-runs/C-G001/W-…/       按发起会话和作业分开，旧作业保留原路径
+    │   ├── inputs/                   指定输入与自主选取的只读快照
     │   ├── work/                     Worker 的 generate.py 和中间文件
     │   ├── outputs/                  约定的成品，待作业成功后取用
     │   └── manifest.json             成品文件名、大小、SHA256 及最终图像预览记录
@@ -139,6 +169,7 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
     ├── sessions/C-A001/
     │   ├── SESSION.md                宿主、开放状态、前任和私有句柄哈希
     │   ├── checkpoints/              PROJECT.md、T001.md、T001~WS-UI.md 等独立切片
+    │   ├── explorations/             当前封存范围和已揭示的探索编号
     │   └── transfers/                接管的范围、版本及移交投递记录
     ├── tasks/
     │   ├── T001.md                   主契约、直接成员、Owner、Reviewer、结果及评审
@@ -146,13 +177,20 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
     │       ├── workstreams/WS-UI.md  子工作流的契约、成员、版本与交付
     │       └── history/              契约修订前的版本
     ├── sync/
-    │   ├── main/                     sessions.json 存两个主地址，outboxes/ 存待发记录和已发指纹，operations/ 存重试凭据
+    │   ├── main/
+    │   │   ├── sessions.json         双方主地址
+    │   │   ├── outboxes/             各发送方策略、待发草稿和成功投递的基线
+    │   │   ├── operations/           暂存和推送的幂等记录
+    │   │   ├── topics/               消息主题与摘要
+    │   │   ├── replacements/         明确取代旧状态的更新
+    │   │   ├── seen/                 每位收件人已展示的投递
+    │   │   └── archive/              处理后可回看的原件
     │   ├── sends/M-….json            发件快照，关联逻辑消息与逐人投递 ID
     │   ├── inboxes/C-A001/           当前地址的待办，按 PROJECT、T001、T001~WS-UI 等分目录
     │   └── receipts/C-A001/D-….json  单个投递的处理证据或转交去向
     ├── workspaces/                   已附着代码目录；writers/ 记录正在写入的会话
     ├── explore/E001/                 共同 brief.md 和独立的 gemini.md、astra.md
-    ├── upgrades/0.1.1-to-0.2.0/      升级计划、original/ 原始文件备份和完成标记
+    ├── upgrades/to-0.3.0/            升级计划、original/ 原始备份与阶段记录
     └── legacy/                       pending/ 冻结旧邮箱；classified/ 归类；resolved/ 已处理区间；
                                       task-backups/ 保存正式接纳的旧任务原文
 ```
@@ -163,6 +201,6 @@ $gemini-with-astra 对当前 v0.1.1 项目运行只读升级预览，报告规�
 
 [Skill 入口](skills/gemini-with-astra/SKILL.md) · [运行协议](skills/gemini-with-astra/assets/PROTOCOL.md) · [使用场景手册](COLLABORATION-GUIDE.md) · [MIT 许可证](LICENSE)
 
-在仓库根目录运行 `python -B -X utf8 -m unittest discover -s tests -v`。除了 v0.2.1 的 41 项回归，[Worker 测试](tests/test_worker.py)覆盖派单选择、重复提交、权限范围、进度、失败与原文回传。[运行时测试](tests/test_runtime.py)检查实际读取范围、广播快照、并发与中断恢复；[迁移测试](tests/test_upgrade.py)使用取自公开版提交 [24a1378](https://github.com/vmikasa/gemini-with-astra/commit/24a13785a1becf50796cc0b4c69f04bbd89aa6d7) 的原始文件夹具，覆盖旧项目与旧邮箱。
+在仓库根目录运行 `python -B -X utf8 -m unittest discover -s tests -v`。要实测文件隔离，在具备所需后端的环境下先设置 PowerShell 的 `$env:ASTRA_TEST_SANDBOX='1'`。覆盖[日常范围与盲评](tests/test_blind.py)、[项目概览](tests/test_project_context.py)、[主会话收发](tests/test_mailbox_v3.py)、[自主取证](tests/test_explorer.py)以及[升级与回退](tests/test_upgrade.py)。
 
-本版发布验证使用 Windows 11 的临时项目。自动化测试中的 linked worktree 使用模拟目录和 Git 响应。Windows 10、两个真实订阅 CLI 在新聊天里的首轮行为，以及实际 worktree 中双端加载规则，需要在对应环境分别验证。
+单元测试包含模拟 CLI 和 worktree。另用 `python -B tests/live_artifact_figures.py <全新临时目录> --explore` 可在本机登录的 Codex 上实际运行调查和五图交付，会消耗模型额度并保留测试产物。CLI 的登录、规则加载与实际工作区权限仍需分别验证。

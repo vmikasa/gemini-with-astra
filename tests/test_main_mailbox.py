@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_runtime as fixtures
+from main_mailbox import MainMailbox
 
 coord = fixtures.coord
 
@@ -108,11 +109,11 @@ class MainMailboxTests(unittest.TestCase):
             self.check(self.g, task="T002")
 
     def test_opt_in_authentication_and_scope_boundaries(self):
-        self.assertFalse((self.p.root / coord.MainMailbox.BASE).exists())
+        self.assertFalse((self.p.root / MainMailbox.BASE).exists())
         for operation in ("mailbox-check", "mailbox-note", "mailbox-push"):
             with self.assertRaisesRegex(ValueError, "Designate this chat"):
                 self.call(operation, self.a)
-        self.assertFalse((self.p.root / coord.MainMailbox.BASE).exists())
+        self.assertFalse((self.p.root / MainMailbox.BASE).exists())
         self.call("mailbox-bind", self.a)
         self.note(self.a, "before", "figure", "keep this until main arrives")
         with self.assertRaisesRegex(ValueError, "remain pending"):
@@ -219,10 +220,18 @@ class GeneratedMainMailboxTests(unittest.TestCase):
 
                 self.assertIn("推送到信箱", (root / "AGENTS.md").read_text("utf-8"))
                 self.assertIn("Main-session mailbox", (docs / "DUAL-COLLAB.md").read_text("utf-8"))
+                for name in ("SPEC.md", "DECISIONS.md"):
+                    (docs / name).write_text("# 实验\n" + "中" * 64000, encoding="utf-8")
+                raw = cli(sys.executable, "-B", "-X", "utf8", str(docs / "dual-collab.py"),
+                          data=json.dumps({"op": "context", "workspace": "readonly"}))
+                self.assertLessEqual(len(raw.encode("utf-8")), 4096)
+                self.assertEqual(json.loads(raw)["level"], "L1")
+                self.assertFalse((root / ".ai/sessions").exists())
+                self.assertFalse((root / ".ai/sync").exists())
                 astra = call("register", agent="ASTRA")
                 gemini = call("register", agent="GEMINI")
                 for chat in (astra, gemini):
-                    call("mailbox-bind", chat)
+                    self.assertEqual(call("mailbox-bind", chat)["policy"], "on-demand")
                 call("create-task", astra, task="T003", owner=astra["session"], body="核对插图。")
                 for key, topic, body in [("a", "图1", "图1草稿"), ("b", "图2", "图2单位为毫秒"),
                                          ("c", "图1", "图1定稿")]:
@@ -241,3 +250,17 @@ class GeneratedMainMailboxTests(unittest.TestCase):
                 call("mailbox-push", gemini, key="back")
                 self.assertIn("决定页宽", call("mailbox-check", astra)["messages"][0]["body"])
                 self.assertEqual(call("mailbox-push", gemini, key="again")["state"], "empty")
+                update = dict(kind="finding", topic="实验", body="准确率提升了 1.7 个百分点")
+                receipt = call("mailbox-push", astra, key="runs", updates=[update])
+                self.assertEqual(call("mailbox-push", astra, key="runs", updates=[update]), receipt)
+                first = call("mailbox-inbox", gemini, workspace="readonly")
+                self.assertEqual(first, call("mailbox-inbox", gemini, workspace="readonly"))
+                matching = [m for m in first["messages"] if "1.7" in str(m)]
+                self.assertEqual(len(matching), 1)
+                did = matching[0]["delivery"]
+                call("mailbox-seen", gemini, deliveries=[did])
+                repeat = call("mailbox-inbox", gemini)
+                self.assertNotIn("1.7", str(repeat))
+                self.assertIn(did, str(repeat))
+                full = call("mailbox-inbox", gemini, view="full", delivery=did)
+                self.assertIn(update["body"], full["messages"][0]["body"])

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import test_runtime as fixtures
+from main_mailbox import MainMailbox
 
 coord = fixtures.coord
 
@@ -35,7 +36,7 @@ class MainSyncTests(unittest.TestCase):
                                topic="measure", body=str(i))
             self.assertEqual(result["state"], "skipped")
         self.assertEqual(self.status()["pending"], 0)
-        self.assertFalse((self.root / coord.MainMailbox.BASE / "operations").exists())
+        self.assertFalse((self.root / MainMailbox.BASE / "operations").exists())
 
         self.call("mailbox-policy", self.a, policy="staged")
         self.call("mailbox-note", self.a, automatic=True, key="stage", topic="measure", body="recorded")
@@ -47,7 +48,7 @@ class MainSyncTests(unittest.TestCase):
         self.assertEqual(self.status()["policy"], "staged")
 
         # v0.2 bindings stored addresses only. A pre-upgrade pending update must survive.
-        (self.root / coord.MainMailbox.BASE / "outboxes/ASTRA/policy.json").unlink()
+        (self.root / MainMailbox.BASE / "outboxes/ASTRA/policy.json").unlink()
         old = self.status()
         self.assertEqual(old["policy"], "staged")
         self.assertTrue(old["legacy_staged"])
@@ -104,7 +105,7 @@ class MainSyncTests(unittest.TestCase):
         self.assertEqual(len(self.inbox(receiver)["messages"]), 1)
 
     def test_legacy_drafts_preserve_source_when_a_successor_reuses_the_topic(self):
-        outbox = self.root / coord.MainMailbox.BASE / "outboxes/ASTRA"
+        outbox = self.root / MainMailbox.BASE / "outboxes/ASTRA"
         legacy = {"kind": "change", "topic": "curve", "body": "earlier", "recorded_by": self.a["session"],
                   "task": None, "ws": None}
         filename = coord.snapshot_id("curve") + ".json"
@@ -120,7 +121,7 @@ class MainSyncTests(unittest.TestCase):
         self.assertFalse(pending.exists())
 
     def test_legacy_sent_digest_still_suppresses_duplicates(self):
-        sent = self.root / coord.MainMailbox.BASE / "outboxes/ASTRA/sent/PROJECT"
+        sent = self.root / MainMailbox.BASE / "outboxes/ASTRA/sent/PROJECT"
         sent.mkdir(parents=True)
         old = {"kind": "finding", "topic": "curve", "body": "same", "recorded_by": self.a["session"],
                "task": None, "ws": None}
