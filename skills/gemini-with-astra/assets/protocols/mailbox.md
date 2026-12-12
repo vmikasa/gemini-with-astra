@@ -1,17 +1,35 @@
 # Main-session mailbox
 
-The user can designate one chat in each CLI as this project's main. “这是本项目的主会话” authorizes that chat to register, bind its own address, and stage future shareable changes. Reuse its own authenticated handle if registered. A main can work at any context level. Other chats and Workers keep their existing roles. Bind and unscoped mailbox operations are dedicated coordination requests: omit `level`; ordinary L1 discovery stays closed. Strict read-only permits checking with the already-bound handle. Keep the mailbox sealed throughout a blind comparison, until the user authorizes reveal.
+When the user designates this chat as a main, [register](runtime.md) if needed and call `mailbox-bind` with its own handle. One main per CLI per project. Use the returned policy. The user can change it by describing the desired behavior. Binding, unscoped notices and syncing are dedicated requests outside ordinary L1. Omit level for those actions, then return to the prior context. Window focus alone triggers nothing. In blind work wait for explicit reveal.
 
-Before ending a writable main-chat turn, record each **material change the other main would need**. Examples include a delivered or superseded file, a changed constraint, a substantiated finding or an open decision that affects the next step. Use a stable topic per logical item, such as a figure's project-relative path. Write the complete current update for that topic, including still-relevant earlier details, evidence and effect. Separate independent points even when they affect the same file. Use `decision` for user-confirmed decisions and preserve their source. Attribute proposals and distinguish them from user requirements. Keep private exchanges and sealed proposals out of drafts. No draft is needed for a turn with no shareable effect. A draft only records work from its own chat; shell changes or past conversation are not automatically captured.
+## Choose how to prepare a push
+
+- **on-demand** (new default). During ordinary work keep no automatic outbox. On “推送到信箱” use `mailbox-status` for the selected scope, compare the peer's last sent topics with visible discussion and attributable artifacts, then pass complete `updates` to `mailbox-push`. Cover all visible relevant turns. Identify missing history or an uncertain baseline. Git differences alone establish neither authorship nor user approval. Share no private exchanges or unconfirmed theories as facts.
+- **staged** (including existing v0.2 bindings). Before ending each writable turn, stage only material changes using `mailbox-note` with `automatic:true`. Use a stable topic and a complete current account of the evidence, impact and open decisions. Distinguish independent items even in the same file. Push outstanding drafts when asked. Fill any known gaps within the authorized scope first.
+- **off**. Stop automatic recording and delivery. If specifically requested, use `one_shot:true` on a single push. Preserve earlier drafts. For a temporary chat preference pass `policy_override` on each note and push. Use `mailbox-policy` for a persistent setting on this sending side.
 
 ```json
 {"op":"mailbox-bind","actor":"<own handle>"}
-{"op":"mailbox-note","actor":"<own handle>","key":"edit-1","level":"L2","task":"T003","topic":"figures/01.svg","kind":"change","body":"Figure 1 v3 is ready at figures/01.svg. Use it when laying out T003."}
-{"op":"mailbox-note","actor":"<own handle>","key":"units-1","topic":"source-table-units","kind":"finding","body":"The source table labels its timestamps in ms. Check the unit before reusing those values."}
-{"op":"mailbox-push","actor":"<own handle>","key":"push-1"}
-{"op":"mailbox-check","actor":"<own handle>","workspace":"readonly","level":"L2","task":"T003"}
+{"op":"mailbox-policy","actor":"<own handle>","policy":"staged"}
+{"op":"mailbox-note","actor":"<own handle>","automatic":true,"key":"edit-1","level":"L2","task":"T003","topic":"figures/01.svg","kind":"change","body":"Use the final figure at figures/01.svg. v3 replaces the earlier draft.","supersedes":true}
+{"op":"mailbox-status","actor":"<own handle>","workspace":"readonly","level":"L2","task":"T003"}
+{"op":"mailbox-push","actor":"<own handle>","key":"switch-1","updates":[{"topic":"source-units","kind":"finding","body":"The source table labels time in ms. Check units before reuse."}]}
 ```
 
-- **Push / 推送到信箱.** If this chat still shows a specific shareable change since the last push that you know was missed, stage it first within the authorized scope. If staging fails, identify the missing item to the user. Send all outstanding topics to the opposite designated main, grouped by their original task and optional workstream, with a separate batch for independent notices. The latest complete note supersedes earlier drafts on the same topic in that scope. Use a fresh operation key for each new note or push and reuse it only to retry that exact operation. A successful push atomically records deliveries and clears the included drafts. An empty push sends nothing. If the peer has no open main, keep the drafts and tell the user to designate one in that CLI.
-- **Check / 查看信箱.** Use the current main's handle. Omit task, workstream and level when no task is selected. Read unscoped notices, the selected task and, when named, its selected stream. Other scopes appear only as identifiers and pending counts. Open another scope when the user chooses it. Report the evidence and any open question. Describe a `PROJECT` batch in a main-mail receipt as an unnumbered direct notice. Checking is repeatable and leaves all messages pending. After actually handling a message, use the [scoped acknowledgement](delivery.md) with the durable outcome; use `explicit_notifications:true` for an unscoped acknowledgement. Checking alone grants no task ownership or acceptance.
-- **Replace a main.** If the slot is occupied, explain which chat holds it. Only on user approval, bind the new authenticated chat with `replace` set to the old public ID. If unsent notes exist, have the old main push first, or get explicit approval to carry them using `carry_pending:true`. Retained notes name their original author. Deliveries already addressed to the old chat stay with that address. Changing windows, restarting a terminal or registering for another task does not reassign either main.
+Each update carries its own original scope (`level`, `task` and optional `ws`) or omits those for an independent notice. A push includes all prepared scopes and addresses the opposite main only. Omit `updates` to send just the drafts. Use a fresh key per new note or push. Retry a lost response with the same key and identical inputs. A pending state means there was no open peer. Designate the other main, then send the retained drafts. Report what was delivered, empty or still pending.
+
+Use `change` for state, `decision` with the user's confirmation source, `finding` for observations, `proposal` for attributed ideas, `question` for outstanding issues and `withdrawal` for corrections. Only a complete replacement state may set `supersedes:true`. Preserve conflicting conclusions. Within pending drafts the latest change to a topic replaces the earlier one.
+
+## Check without accepting
+
+“查看信箱” authorizes a summary of this main's direct notices and selected task/stream. Other scopes show IDs and counts. Use `mailbox-inbox`, with level and task only for a selected scope. Use the returned `next_offset` as `offset` for more. Open a specific original with `view:full` and its delivery ID. Use `view:history` for originals including archived deliveries. Legacy `mailbox-check` defaults to full pending messages.
+
+```json
+{"op":"mailbox-inbox","actor":"<own handle>","workspace":"readonly","level":"L2","task":"T003"}
+{"op":"mailbox-inbox","actor":"<own handle>","workspace":"readonly","level":"L2","task":"T003","view":"full","delivery":"<delivery ID>"}
+{"op":"mailbox-seen","actor":"<own handle>","level":"L2","task":"T003","deliveries":["<displayed delivery ID>"]}
+```
+
+Only after displaying the selected updates in a writable chat, record Seen on those IDs. In strict read-only use no receipts. After actually handling a delivery, [acknowledge](delivery.md) with a durable outcome. An unscoped acknowledgement requires `level:L2` and `explicit_notifications:true`. These actions never grant task ownership or user acceptance.
+
+To replace an occupied slot, get explicit user approval and repeat bind with `replace` set to the old public ID. Push unsent notes first or obtain permission for `carry_pending:true`. The original author's attribution survives. Already delivered mail stays with its original recipient until an approved transfer.
