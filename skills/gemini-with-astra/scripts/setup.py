@@ -2,6 +2,7 @@
 """Additive initialization and static diagnostics. No network, model calls or commits."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -9,9 +10,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from coord import file_lock, resolve_roots
+from coord import VERSION, file_lock, resolve_roots
 
-VERSION = "0.2.0"
+SKILL = "gemini-with-astra"
+RELEASE = "0.3.0"
+SCRIPTS = Path(__file__).resolve().parent
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 MANIFEST = ".ai/dual-collab.json"
 START = "<!-- dual-collab:v0.1:start -->"
@@ -73,6 +76,21 @@ def ignored(root, rel):
     return git(root, "check-ignore", "--no-index", "-q", "--", rel, check=False).returncode == 0
 
 
+def visibility_conflicts(root, paths, *, local):
+    """Check the whole managed list with two Git calls, independent of the number of topics."""
+    names = [Path(path).as_posix() for path in paths]
+    if not names:
+        return []
+    index = git(root, "ls-files", "-z", "--", *names).stdout.decode("utf-8").split("\0")
+    check = git(root, "check-ignore", "--no-index", "--", *names, check=False)
+    if check.returncode not in (0, 1):
+        raise RuntimeError(check.stderr.decode(errors="replace"))
+    excluded = set(check.stdout.decode("utf-8").splitlines())
+    if local:
+        return [name for name in names if name in index or name not in excluded]
+    return [name for name in names if name not in index and name in excluded]
+
+
 def marked(old, block, start=START, end=END):
     s = normalized(old)
     if start in s or end in s:
@@ -105,6 +123,65 @@ def atomic(p, data, expected):
             os.unlink(tmp)
 
 
+def runtime_bundle(mode, code):
+    """Authoritative templates and runtime files for both new and upgraded projects."""
+    docs = "docs" if mode == "private" else ".ai/docs"
+    replacements = {
+        "@CODE@": code, "@RELEASE@": RELEASE,
+        "@PROJECT@": f"{docs}/PROJECT.md", "@SPEC@": f"{docs}/SPEC.md",
+        "@DECISIONS@": f"{docs}/DECISIONS.md", "@PROTOCOL@": f"{docs}/DUAL-COLLAB.md",
+        "@COORD@": f"{docs}/dual-collab.py", "@SNAPSHOT@": f"{docs}/dual-collab-snapshot.py",
+    }
+
+    def render(path):
+        text = path.read_text(encoding="utf-8")
+        for placeholder, value in replacements.items():
+            text = text.replace(placeholder, value)
+        return text
+
+    files = {f"{docs}/DUAL-COLLAB.md": render(ASSETS / "PROTOCOL.md").encode()}
+    for topic in sorted((ASSETS / "protocols").glob("*.md")):
+        files[f"{docs}/protocols/{topic.name}"] = render(topic).encode()
+    modules = {"coord.py": "dual-collab.py", "snapshot.py": "dual-collab-snapshot.py"}
+    for name in ("astra_worker.py", "worker_control.py", "worker_fork.py", "worker_artifacts.py"):
+        modules[name] = name
+    for name in ("main_mailbox.py", "project_context.py", "worker_explorer.py"):
+        if (SCRIPTS / name).is_file():
+            modules[name] = name
+    for source, destination in modules.items():
+        files[f"{docs}/{destination}"] = (SCRIPTS / source).read_bytes()
+    return wrapped(render(ASSETS / "RESIDENT.md")), files
+
+
+def runtime_metadata(files):
+    names = {Path(path).name for path in files}
+    capabilities = ["scoped-context", "main-mailbox", "packet", "steer", "fork", "artifact"]
+    for module, feature in (("project_context.py", "project-overview"),
+                            ("main_mailbox.py", "incremental-mailbox"), ("worker_explorer.py", "explorer")):
+        if module in names:
+            capabilities.append(feature)
+    return {"skill": SKILL, "release": RELEASE, "version": VERSION, "capabilities": capabilities}
+
+
+def backend_status(root):
+    # Probe the same native executable selection as the supervisor, without launching either CLI.
+    from astra_worker import native_executable
+    for name, override in (("codex", "ASTRA_CODEX_BIN"), ("agy", "GEMINI_AGY_BIN")):
+        try:
+            executable = native_executable(name, override, root)
+        except ValueError as exc:
+            executable = str(exc)
+        print(f"Worker backend {name}: {executable}")
+    if os.name == "nt":
+        wsl = Path(os.environ["SystemRoot"]) / "System32/wsl.exe"
+        distro = os.environ.get("ASTRA_WSL_DISTRO", "Ubuntu")
+        sandbox = f"WSL launcher found, {distro} and bubblewrap require runtime check" if wsl.is_file() else "WSL missing"
+    else:
+        sandbox = "bubblewrap found" if os.access("/usr/bin/bwrap", os.X_OK) else "bubblewrap missing"
+    pillow = "found" if importlib.util.find_spec("PIL") else "missing"
+    print(f"Artifact prerequisites: {sandbox}; host Pillow {pillow}. Authentication and execution unverified.")
+
+
 def status(root):
     mp = inside(root, MANIFEST)
     if not mp.is_file():
@@ -116,9 +193,20 @@ def status(root):
         return 1
     m = json.loads(read(mp))
     print(f"Mode: {m['mode']} | entry: {m['entry']} | root: {root}")
+    installed = m.get("release", "legacy/unknown")
+    print(f"{SKILL} {RELEASE} | project release {installed} | data format {m.get('version')}")
     errors = []
     if m.get("version") != VERSION:
         errors.append("Version differs; preview upgrade.py before updating project rules")
+    if installed != RELEASE:
+        print("Project templates differ from this Skill. Preview upgrade.py before updating.")
+    else:
+        _, files = runtime_bundle(m["mode"], m["code"])
+        checked = {Path(e["path"]).as_posix() for e in m["checks"] if "sha256" in e}
+        if not set(files).issubset(checked.intersection(m["required"])):
+            errors.append("Incomplete managed file inventory")
+        if any(m.get(key) != value for key, value in runtime_metadata(files).items()):
+            errors.append("Runtime metadata mismatch")
     if m.get("root") != str(root):
         errors.append("Manifest belongs to a different root; reinitialize only after inspecting old state")
     for entry in m["checks"]:
@@ -136,13 +224,11 @@ def status(root):
             errors.append(f"Missing: {rel}")
     if tracked(root, ".ai"):
         errors.append("Tracked files under .ai; ignore rules do not untrack them")
-    for rel in m["ignored"]:
-        if tracked(root, rel) or not ignored(root, rel):
-            errors.append(f"Not local-only: {rel}; inspect Git ignore precedence/tracked paths")
+    for rel in visibility_conflicts(root, m["ignored"], local=True):
+        errors.append(f"Not local-only: {rel}; inspect Git ignore precedence/tracked paths")
     if m["mode"] == "private":
-        for rel in m["versionable"]:
-            if not tracked(root, rel) and ignored(root, rel):
-                errors.append(f"Private-mode file is ignored: {rel}")
+        for rel in visibility_conflicts(root, m["versionable"], local=False):
+            errors.append(f"Private-mode file is ignored: {rel}")
     if m["entry"] == "root":
         ov = inside(root, "AGENTS.override.md")
         if ov.exists() and read(ov).strip() and m["code"] not in normalized(read(ov)):
@@ -156,6 +242,11 @@ def status(root):
         agy_rules = (Path.home() / ".gemini/config/rules").resolve()
         if Path(m["agy_bridge"]).parent != agy_rules:
             errors.append("Antigravity home changed; bridge discovery may fail")
+    if errors:
+        print("Runtime capabilities unverified. Resolve the reported drift before use.")
+    else:
+        print("Packaged capabilities:", ", ".join(m.get("capabilities", [])) or "legacy inventory unavailable")
+    backend_status(root)
     for err in errors:
         print("CHECK FAILED:", err)
     print("STATIC PASS" if not errors else "STATIC FAIL")
@@ -198,19 +289,7 @@ def init(root, mode, allow_bridge):
             if match:
                 code = match.group(1)
     docs = "docs" if mode == "private" else ".ai/docs"
-    spec, decisions, protocol, snapshot = [f"{docs}/{name}" for name in ("SPEC.md", "DECISIONS.md", "DUAL-COLLAB.md", "dual-collab-snapshot.py")]
-    helper = f"{docs}/dual-collab.py"
-    worker = f"{docs}/astra_worker.py"
-    control = f"{docs}/worker_control.py"
-    fork = f"{docs}/worker_fork.py"
-    artifact = f"{docs}/worker_artifacts.py"
-    replacements = {"@SPEC@":spec, "@DECISIONS@":decisions, "@PROTOCOL@":protocol, "@SNAPSHOT@":snapshot, "@CODE@":code, "@COORD@":helper}
-    def render(name):
-        s = (ASSETS / name).read_text(encoding="utf-8")
-        for key, value in replacements.items():
-            s = s.replace(key, value)
-        return s
-    resident = wrapped(render("RESIDENT.md"))
+    resident, files = runtime_bundle(mode, code)
     old_root = read(root_rule)
     old_override = read(override)
     # Local mode never edits a pre-existing unrelated project rule (tracked or not).
@@ -228,8 +307,8 @@ def init(root, mode, allow_bridge):
             raise RuntimeError("Local mode needs exact-root global bridge; explicit user permission required. "
                                f"Would append a guarded block to {codex_bridge} and create {agy_bridge}. "
                                "No project files have been changed. Rerun with --allow-global-bridge only after consent.")
-    m = {"version":VERSION, "root":str(root), "mode":mode, "entry":"bridge" if bridge else "root", "code":code,
-         "checks":[], "required":[protocol, snapshot, helper, ".ai/runtime-v2.lock"], "ignored":[MANIFEST, ".ai/tasks/T001.md", ".ai/runtime-v2.lock"], "versionable":[]}
+    m = {**runtime_metadata(files), "root":str(root), "mode":mode, "entry":"bridge" if bridge else "root", "code":code,
+         "checks":[], "required":[*files, ".ai/runtime-v2.lock"], "ignored":[MANIFEST, ".ai/tasks/T001.md", ".ai/runtime-v2.lock"], "versionable":[]}
     writes = []
     def queue(p, data, old):
         if data != old or not p.exists():
@@ -249,16 +328,9 @@ def init(root, mode, allow_bridge):
             data = old
         queue(p, data, old)
         m["checks"].append({**entry_for(p), "sha256":digest(data)})
-    # SPEC and DECISIONS are intentionally lazy: create them only when the
-    # project has its first approved specification or durable decision.
-    generated(inside(root, protocol), render("PROTOCOL.md").encode())
-    generated(inside(root, snapshot), (Path(__file__).parent / "snapshot.py").read_bytes())
-    generated(inside(root, helper), (Path(__file__).parent / "coord.py").read_bytes())
-    generated(inside(root, worker), (Path(__file__).parent / "astra_worker.py").read_bytes())
-    generated(inside(root, control), (Path(__file__).parent / "worker_control.py").read_bytes())
-    generated(inside(root, fork), (Path(__file__).parent / "worker_fork.py").read_bytes())
-    generated(inside(root, artifact), (Path(__file__).parent / "worker_artifacts.py").read_bytes())
-    m["required"].extend([worker, control, fork, artifact])
+    # PROJECT, SPEC and DECISIONS belong to the project and are created on demand.
+    for name, data in files.items():
+        generated(inside(root, name), data)
     generated(inside(root, ".ai/runtime-v2.lock"), b"0")
     if bridge:
         local_rule = inside(root, ".ai/AGENTS.md")
@@ -288,9 +360,9 @@ def init(root, mode, allow_bridge):
             m["versionable"].append("AGENTS.md")
     if mode == "private":
         ignore = inside(root, ".gitignore")
-        m["versionable"].extend([".gitignore", protocol, snapshot, helper, worker, control, fork, artifact])
+        m["versionable"].extend([".gitignore", *files])
     else:
-        m["ignored"].extend([spec, decisions, protocol, snapshot, helper, worker, control, fork, artifact])
+        m["ignored"].extend([f"{docs}/PROJECT.md", f"{docs}/SPEC.md", f"{docs}/DECISIONS.md", *files])
         ignore = (root / text_git(root, "rev-parse", "--git-path", "info/exclude")).resolve()
         if not ignore.is_relative_to(common):
             raise RuntimeError(f"Unexpected Git exclude path: {ignore}")
@@ -303,7 +375,7 @@ def init(root, mode, allow_bridge):
     # Preflight private-mode versionable destinations against pre-existing
     # ignore rules. A failed init must not leave a half-installed project.
     if mode == "private":
-        blocked = [rel for rel in m["versionable"] if not tracked(root, rel) and ignored(root, rel)]
+        blocked = visibility_conflicts(root, m["versionable"], local=False)
         if blocked:
             raise RuntimeError("Private-mode files are already ignored by Git rules: " + ", ".join(blocked) +
                                ". Resolve the ignore rule or choose local mode; no project files were written.")
@@ -316,7 +388,7 @@ def init(root, mode, allow_bridge):
         new_ignore = marked(old_ignore, ib, gs, ge)
         if new_ignore != old_ignore or not existed:
             atomic(ignore, new_ignore, old_ignore)
-        failed = [rel for rel in m["ignored"] if tracked(root, rel) or not ignored(root, rel)]
+        failed = visibility_conflicts(root, m["ignored"], local=True)
         if failed:
             if new_ignore != old_ignore or not existed:
                 if existed:
@@ -350,6 +422,7 @@ def setup_lock(root):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--version", action="version", version=f"{SKILL} {RELEASE} (data format {VERSION})")
     sub = ap.add_subparsers(dest="action", required=True)
     for command in ("init", "status"):
         p = sub.add_parser(command)

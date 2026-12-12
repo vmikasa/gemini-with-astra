@@ -60,24 +60,11 @@ def build(root):
         )
     require(mode in ("local", "private") and m["entry"] in ("root", "bridge"), "Unknown layout")
     folder = "docs/" if mode == "private" else ".ai/docs/"
-    helper = folder + "dual-collab.py"
+    rule, files = setup.runtime_bundle(mode, m["code"])
     lock = ".ai/runtime-v2.lock"
     if mode == "private":
-        require(not setup.ignored(root, helper), "Versionable runtime path is ignored")
-    replacements = {
-        "@SPEC@": folder + "SPEC.md",
-        "@DECISIONS@": folder + "DECISIONS.md",
-        "@PROTOCOL@": folder + "DUAL-COLLAB.md",
-        "@SNAPSHOT@": folder + "dual-collab-snapshot.py",
-        "@COORD@": helper,
-        "@CODE@": m["code"],
-    }
-
-    def render(n):
-        text = (setup.ASSETS / n).read_text(encoding="utf-8")
-        for a, b in replacements.items():
-            text = text.replace(a, b)
-        return text
+        blocked = setup.visibility_conflicts(root, files, local=False)
+        require(not blocked, "Versionable runtime files are ignored: " + ", ".join(blocked))
 
     writes = {}
     originals = {}
@@ -87,7 +74,6 @@ def build(root):
         if old is not None:
             originals[name] = encode(old)
 
-    rule = setup.wrapped(render("RESIDENT.md"))
     found = set()
     common = (root / setup.text_git(root, "rev-parse", "--git-common-dir")).resolve()
     allowed_external = {(common / "info/exclude").resolve()}
@@ -129,8 +115,8 @@ def build(root):
         elif rel == ".ai/AGENTS.md":
             new = rule.encode()
             check["sha256"] = sha(new)
-        elif rel == folder + "DUAL-COLLAB.md":
-            new = render("PROTOCOL.md").encode()
+        elif rel in files:
+            new = files[rel]
             check["sha256"] = sha(new)
         else:
             continue
@@ -141,21 +127,18 @@ def build(root):
         {entry, folder + "DUAL-COLLAB.md"}.issubset(found),
         "Manifest lacks the original rule or protocol checks",
     )
-    worker = folder + "astra_worker.py"
-    control = folder + "worker_control.py"
-    fork = folder + "worker_fork.py"
-    artifact = folder + "worker_artifacts.py"
-    for rel, data in ((helper, (Path(__file__).parent / "coord.py").read_bytes()),
-                      (worker, (Path(__file__).parent / "astra_worker.py").read_bytes()),
-                      (control, (Path(__file__).parent / "worker_control.py").read_bytes()),
-                      (fork, (Path(__file__).parent / "worker_fork.py").read_bytes()),
-                      (artifact, (Path(__file__).parent / "worker_artifacts.py").read_bytes()), (lock, b"0")):
+    for rel, data in {**files, lock: b"0"}.items():
+        if rel in found:
+            continue
         require(not under(root, rel).exists(), "Existing destination: " + rel)
         add(rel, data, None)
         m["checks"].append({"path": rel, "sha256": sha(data)})
-        m["required"].append(rel)
+    m["required"] = list(dict.fromkeys([*m["required"], *files, lock]))
     m["ignored"].append(lock)
-    m["versionable" if mode == "private" else "ignored"].extend([helper, worker, control, fork, artifact])
+    target = "versionable" if mode == "private" else "ignored"
+    m[target] = list(dict.fromkeys([*m[target], *files]))
+    if mode == "local":
+        m["ignored"].append(folder + "PROJECT.md")
     for side in ("astra", "gemini"):
         legacy = ".ai/sync/to-" + side + ".md"
         path = under(root, legacy)
@@ -169,7 +152,7 @@ def build(root):
             ):
                 require(not under(root, rel).exists(), "Legacy backup destination already exists")
                 add(rel, data, None)
-    m["version"] = setup.VERSION
+    m.update(setup.runtime_metadata(files))
     add(setup.MANIFEST, (json.dumps(m, ensure_ascii=False, indent=2) + "\n").encode(), mp.read_bytes())
     return {"root": str(root), "writes": writes, "originals": originals}
 

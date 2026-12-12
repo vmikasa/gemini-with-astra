@@ -586,20 +586,24 @@ class Runtime:
         with p.open("rb") as stream:
             managed = stream.readline() == b"---\n"
         if self.req.get("blind"):
+            require(managed, "Blind reads require a managed neutral contract or a separate shared brief")
             with p.open(encoding="utf-8-sig") as stream:
                 if managed:
                     for _ in range(3):
                         next(stream)
                 pieces = []
                 for line in stream:
-                    if re.match(r"^## (Result|Review)\b", line):
+                    if re.match(r"^\s*#{1,6}\s+(Result|Review)\b", line, re.IGNORECASE):
                         break
                     pieces.append(line)
             body = "".join(pieces)
         else:
             body = content(p) if managed else p.read_text(encoding="utf-8-sig")
         if managed:
-            return {"meta": header(p), "body": body}
+            meta = header(p)
+            if self.req.get("blind"):
+                meta = {k: meta[k] for k in ("task", "ws", "revision", "contract_revision") if k in meta}
+            return {"meta": meta, "body": body}
         require(not ws, "Unrecognized workstream")
         return {
             "legacy_task": task,
@@ -611,7 +615,7 @@ class Runtime:
         q = self.req
         level = q.get("level")
         require(level in ("L1", "L2", "L3"), "Choose L1, L2 + task, or L3 + prior session")
-        out = {"level": level, "project": self.project()}
+        out = {"level": level, "project": {} if q.get("blind") else self.project()}
         if level == "L1":
             return out
         task, ws = q.get("task"), q.get("ws")
@@ -781,13 +785,61 @@ class Runtime:
             return {"closed": self.actor, "pending_retained": pending}
         return self.takeover()
 
+    def blind_policy(self):
+        """Seal one formal exploration in this chat until an explicit, matching reveal."""
+        q = self.req
+        op = q["op"]
+        active = None
+        if self.actor:
+            folder = ".ai/sessions/" + self.actor + "/explorations/"
+            marker = folder + "active.json"
+            if self.path(marker).is_file():
+                active = json.loads(self.path(marker).read_bytes())
+        if op in ("blind-begin", "blind-reveal"):
+            require(self.actor, "Register this chat before starting a formal exploration")
+            exploration = ident("key", q.get("exploration"))
+            task, ws = q.get("task"), q.get("ws")
+            scope = area(task, ws)
+            selection = {"exploration": exploration, "scope": scope}
+            done = folder + "revealed-" + snapshot_id(exploration) + ".json"
+            if self.path(done).is_file():
+                require(op == "blind-reveal" and q.get("approved") is True and
+                        json.loads(self.path(done).read_bytes()) == selection,
+                        "Exploration already revealed. Use a fresh ID for independent work")
+            elif op == "blind-begin":
+                require(active is None or active == selection, "Finish the active exploration or use a fresh chat")
+                if task:
+                    require(self.path(tfile(task, ws)).is_file(), "Unknown exploration scope")
+                self.tx.put(marker, packed(selection))
+            else:
+                require(active == selection and q.get("approved") is True,
+                        "Reveal requires user approval and the matching exploration and scope")
+                self.tx.put(done, packed(selection))
+                self.tx.put(marker, None)
+            return {**selection, "sealed": op == "blind-begin"}
+        if not (active or q.get("blind")):
+            return None
+        require(op in ("context", "worker-status", "worker-submit", "worker-fork-points",
+                       "worker-fork-preview", "worker-fork") and q.get("level") != "L3",
+                "Keep peer content sealed. Use the neutral brief or explicitly reveal before resuming")
+        if active:
+            require(area(q.get("task"), q.get("ws")) == active["scope"],
+                    "Select the sealed exploration's scope or use a separate chat")
+        q["blind"] = True
+        return None
+
     def dispatch(self):
         q = self.req
         op = q["op"]
+        public = op in ("register", "attach", "sessions", "recover")
+        anonymous = op in ("context", "publish-fact") and (not q.get("actor") or q.get("level") == "L1")
+        if not public and not anonymous:
+            self.authenticate()
+        policy_result = self.blind_policy()
+        if policy_result is not None:
+            return policy_result
         if op == "register":
             return self.register()
-        if op == "context" and q.get("level") == "L1":
-            return self.context()
         if op == "attach":
             require(
                 self.code != self.root and q.get("approved") is True,
@@ -797,24 +849,22 @@ class Runtime:
             self.tx.put(rel, packed({"code_root": str(self.code), "state_root": str(self.root)}))
             return {"code_root": str(self.code), "state_root": str(self.root)}
         if op == "context":
-            if q.get("actor"):
-                self.authenticate()
             return self.context()
         if op == "sessions":
             require(q.get("explicit") is True, "List only when explicitly managing collaboration")
             return [{"id": s, "open": self.session_meta(s)["open"]} for s in self.sessions()]
         if op == "recover":
             return {"recovered": True}
-        if op != "publish-fact" or (q.get("actor") and q.get("level") != "L1"):
-            self.authenticate()
         if op in ("mailbox-bind", "mailbox-note", "mailbox-push", "mailbox-check"):
-            require(not q.get("blind"), "Keep the mailbox sealed during blind exploration")
             return MainMailbox(self).dispatch()
         if op in ("worker-submit", "worker-status", "worker-result", "worker-steer",
                   "worker-steer-status", "worker-questions", "worker-suggestions", "steer-suggest",
                   "worker-fork-points", "worker-fork-preview", "worker-fork"):
             from astra_worker import request
-            return request(self)
+            result = request(self)
+            if q.get("blind"):
+                result.pop("error", None)
+            return result
         if op in ("create-task", "create-stream", "progress", "assign", "revise", "user-accept"):
             return self.work()
         if op == "publish-fact":
@@ -1207,8 +1257,12 @@ READS = {"context", "sessions", "notifications", "mailbox-check", "legacy-previe
 
 
 def run(primary, code, request):
+    request = dict(request)
     op = request.get("op")
     require(isinstance(op, str), "Missing op")
+    require(type(request.get("blind", False)) is bool, "blind must be a boolean")
+    if op == "context" and "level" not in request:
+        request["level"] = "L3" if "from" in request else "L2" if "task" in request else "L1"
     require(
         request.get("workspace", "shared") in ("shared", "readonly", "isolated"), "Unknown workspace mode"
     )

@@ -1,0 +1,25 @@
+# Independent verification
+
+Use [exploration](exploration.md) for sealed reads. For an ad hoc check, inspect only the authorized implementation and evidence. Record a formal verdict only when assigned.
+
+### Bind the delivery and review to real state
+
+Prefer a user-authorized task commit and record full result SHA, branch/worktree, and whether any additional relevant changes remain. Review `git diff <BASE> <RESULT>` and the named commit's actual contents; confirm current checkout matches if running tests on it. `git diff BASE..HEAD` alone omits uncommitted work. For an uncommitted delivery, record current HEAD and a working-state fingerprint from `@SNAPSHOT@` (run with Python 3.9+ from the repo); keep the workspace stable through review. The helper hashes tracked staged/unstaged Git patches and untracked nonignored files, without printing file contents. It is read-only; if unavailable, record exact status and inspect the live working tree including untracked paths; without a reproducible identity don't claim a durable acceptance after switching or edits. Inspect `git diff <BASE>` where BASE exists, `git diff --cached`, `git diff`, `git status --short`, and `git ls-files --others --exclude-standard`; inspect relevant untracked files explicitly. For pre-existing dirty state use the recorded starting scope/evidence; be candid about attribution limits. Include relevant ignored runtime inputs, external dependencies, datasets, and submodules separately if they affect the test; the fingerprint does not establish their content or runtime reproducibility.
+
+### Review / rework
+
+Evaluate an alternative approach against the user's goal and the same confirmed criteria. To request rework, identify the unmet requirement and the evidence or observed impact. If both approaches qualify, explain the tradeoff and leave subjective preferences to the user. An example becomes a required check only when the contract identifies what makes it binding, such as an approved figure caption or a reproducibility requirement.
+
+Reviewer first reads the authorized contract, relevant spec and actual diff/runtime; avoid reading Result until forming an independent preliminary judgment (read sections selectively, e.g. print only before `## Result`). A shared task file is behavioral separation, not enforced blindness; if exposed, disclose it, don't fake independence. Verify delivered identity without relying on claims (read only the necessary identity fields from Result if needed); inspect and run relevant checks; verify code state again if tests or other work could have modified it. Review relevant technical correctness, unmet criteria, risks, regression and user intent/UX (use real screenshots/interactions when relevant). No stylistic nitpicking; distinguish blocking defects from suggestions. Subjective uncertainty belongs with user, not invented approval. Only then consult full Result for context. Record Review with reviewed contract revision, exact result commit or workspace fingerprint, evidence, findings and conclusion. Use `REWORK` for an observed unmet criterion. If a required check cannot run during review, leave the task at `IMPLEMENTED` and report the missing evidence in the task scope. Resume review after the evidence becomes available. The Owner may set `BLOCKED` during `IN_PROGRESS`. Owner handles rework, appends a new Result, and reviewer repeats affected checks. If contract or relevant code changes after acceptance, old acceptance is historical, not approval of the new state. No automatic edits by reviewers unless user separately delegates implementation; preserve review independence.
+
+### Reporting acceptance
+
+In Result, the Owner records their conclusion and evidence. In Review, the Reviewer records their own judgment against the contract. When relaying either to the user, keep material reservations and differences attributed to their author. A short explanation can link to the original scoped Result or Review.
+
+| Evidence for this delivery | What to report |
+| --- | --- |
+| The assigned Reviewer verified the agreed criteria and recorded `progress` as `ACCEPTED`. | “Reviewer C-G001 passed the export checks for contract r2 on the reviewed build.” Identify the actual delivery, checks and any unresolved experience question. |
+| The user explicitly accepted this delivery. | “The user confirmed the export experience on the reviewed build.” Identify the delivery and confirmed scope, and cite the user's statement or its source. If Reviewer is User or none, the Owner records it with `user-accept` from `IMPLEMENTED`. |
+| Only the Owner has delivered, or an older record shows only `ACCEPTED`. | Report the delivery or historical status and the available evidence. If the source of acceptance is unknown, say so. |
+
+If the user later confirms a delivery already passed by a Reviewer, report both judgments separately with their sources. The existing Reviewer entry stands. A user authorizing a review or approving a plan establishes only that authorization.

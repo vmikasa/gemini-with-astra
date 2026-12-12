@@ -47,6 +47,39 @@ class SkillTest(unittest.TestCase):
     def manifest(self):
         return json.loads((self.repo / ".ai/dual-collab.json").read_text(encoding="utf-8"))
 
+    def test_package_identity_and_progressive_templates(self):
+        self.env["ASTRA_CODEX_BIN"] = str(self.base / "absent-cli.exe")
+        result = self.init()
+        manifest = self.manifest()
+        self.assertEqual(manifest["skill"], "gemini-with-astra")
+        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(manifest["release"], "0.3.0")
+        self.assertIn("main-mailbox", manifest["capabilities"])
+        self.assertIn("0.3.0 | project release 0.3.0 | data format 0.2.0", result)
+        self.assertIn("Worker backend codex: ASTRA_CODEX_BIN", result)
+        self.assertIn("CLI ACTIVATION UNVERIFIED", result)
+        rule = (self.repo / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(rule.encode()), 3 * 1024)
+        self.assertIn("v" + manifest["release"], rule)
+        self.assertIn("docs/PROJECT.md", rule)
+        self.assertFalse((self.repo / "docs/PROJECT.md").exists())
+        topics = sorted((PACKAGE / "assets/protocols").glob("*.md"))
+        self.assertTrue(topics)
+        for topic in topics:
+            rel = "docs/protocols/" + topic.name
+            self.assertIn(rel, manifest["required"])
+            self.assertIn(rel, manifest["versionable"])
+            self.assertNotRegex((self.repo / rel).read_text(encoding="utf-8"), r"@[A-Z]+@")
+        (self.repo / "docs/protocols" / topics[0].name).unlink()
+        self.assertIn("Runtime capabilities unverified", self.run_setup("status", expect=1))
+
+    def test_unmanaged_protocol_topic_collision_is_atomic(self):
+        self.write(".ai/docs/protocols/handoff.md", "custom handoff")
+        self.assertIn("refusing overwrite", self.init("local", expect=2))
+        self.assertFalse((self.repo / ".ai/dual-collab.json").exists())
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+        self.assertEqual((self.repo / ".ai/docs/protocols/handoff.md").read_bytes(), b"custom handoff")
+
     def test_private_idempotent_existing_files(self):
         self.write("AGENTS.md", "# Existing rules\nUse project tests.\n")
         self.write("docs/SPEC.md", "# Existing spec\nKeep me.\n")
