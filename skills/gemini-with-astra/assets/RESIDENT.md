@@ -6,7 +6,7 @@ Work independently by default. In a fresh chat use project context (L1) silently
 
 Use `@COORD@` for coordination. Open only the matching topic in `@PROTOCOL@`:
 - Main chat designation, “推送到信箱” or “查看信箱” → mailbox. A mailbox request grants one scoped action. New mains sync on demand. Only staged mode records material changes between pushes.
-- Handoff or review → handoff. Delegate only on request. Honor the named destination or ask once about existing chat vs fresh Worker. Fresh Worker → worker. Use fixed packets for analysis and isolated artifacts for files. For correction or branching use steer or fork.
+- Handoff or review → handoff. Delegate only on request. Honor the named destination or ask once about existing chat vs fresh Worker. Fresh Worker → worker. Prefer Explorer for authorized investigations and Artifact for files within the same read scope. For blind or fixed evidence use snapshots only. For correction or branching use steer or fork.
 - Independent proposals → exploration. For registered explorations use blind-begin before reading. Keep peer judgments, messages and checkpoints sealed until explicit reveal.
 - Resume, transfer, worktree or upgrade → recovery. Keep a single writer per checkout and protect existing edits. Get approval for ownership transfer or worktree changes.
 - Shared background → project. Keep observed evidence, user decisions and hypotheses distinct.

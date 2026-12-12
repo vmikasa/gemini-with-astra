@@ -1,4 +1,5 @@
-"""Opt-in native Codex end-to-end. Usage: python -B tests/live_artifact_figures.py NEW_RESULT_DIR"""
+"""Opt-in native Codex test. python -B tests/live_artifact_figures.py NEW_RESULT_DIR [--explore]"""
+import argparse
 import hashlib
 import json
 import os
@@ -10,7 +11,23 @@ import time
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/gemini-with-astra/scripts"
 
 
-def main(root):
+def wait(call, scope, job):
+    last, deadline = None, time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        state = call("worker-status", **scope, job=job, workspace="readonly")
+        changes = state["state"], state["phase"], state["completed_items"]
+        if last != changes:
+            print(changes, flush=True)
+            last = changes
+        if state["state"] == "completed":
+            return call("worker-result", **scope, job=job, workspace="readonly")
+        if state["state"] in ("failed", "cancelled", "unconfirmed"):
+            raise RuntimeError(state)
+        time.sleep(3)
+    raise RuntimeError("Worker test timed out")
+
+
+def main(root, explore=False):
     root.mkdir(parents=True, exist_ok=False)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     python = [sys.executable, "-B", "-X", "utf8"]
@@ -39,24 +56,34 @@ def main(root):
         "sandbox has stdlib Python, DejaVu fonts and gdk-pixbuf-thumbnailer -s 1200 INPUT.svg OUTPUT.png. "
         "Use absolute filenames for the renderer. Do not assume matplotlib or Pillow in the guest. "
         "Conclude with a short original report distinguishing visual checks and unresolved issues.")
+    evidence = {"files": ["data.csv"]}
+    if explore:
+        study = root / "study"
+        study.mkdir()
+        settings = study / "acquisition.json"
+        settings.write_text('{"signal_gain": 1.375, "units": "mV", "apply_gain": true}')
+        (study / "data.csv").write_bytes((root / "data.csv").read_bytes())
+        evidence = {"roots": ["study"]}
+        probe = call("worker-submit", **scope, destination="worker", kind="explorer", key="discover",
+                     brief="Inspect the study independently. What numerical calibration does the waveform need?",
+                     **evidence)
+        print(root, probe["job"], flush=True)
+        review = wait(call, scope, probe["job"])
+        (root / "explorer-result.json").write_text(json.dumps(review, indent=2, ensure_ascii=False), encoding="utf-8")
+        assert "1.375" in review["original_review"]
+        assert any(item["path"] == "study/acquisition.json" for item in review["exploration"]["files"])
+        brief += (" Discover the acquisition settings in study yourself. Use project_import to freeze the CSV "
+                  "and acquisition settings before generating. Apply the specified gain in the waveform plot.")
     receipt = call("worker-submit", **scope, destination="worker", kind="artifact", key="five-figures",
-                   files=["data.csv"], deliverables=names, brief=brief)
+                   deliverables=names, brief=brief, **evidence)
     job = receipt["job"]
     print(root, job, flush=True)
-    last, deadline = None, time.monotonic() + 1800
-    while time.monotonic() < deadline:
-        state = call("worker-status", **scope, job=job, workspace="readonly")
-        changes = state["state"], state["phase"], state["completed_items"]
-        if last != changes:
-            print(changes, flush=True)
-            last = changes
-        if state["state"] in ("completed", "failed", "unconfirmed"):
-            break
-        time.sleep(3)
-    if state["state"] != "completed":
-        raise RuntimeError(state)
-    result = call("worker-result", **scope, job=job, workspace="readonly")
+    result = wait(call, scope, job)
     (root / "worker-result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    if explore:
+        assert not result["exploration"]["changed_sources"]
+        sources = {item["source"] for item in result["manifest"]["inputs"]}
+        assert {"study/data.csv", "study/acquisition.json"} <= sources
     from PIL import Image
     from xml.etree import ElementTree
     folder = Path(result["directory"])
@@ -113,4 +140,8 @@ def isolation_check(project, figure_job):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--explore", action="store_true")
+    args = parser.parse_args()
+    main(args.root.resolve(), args.explore)

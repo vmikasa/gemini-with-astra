@@ -1,5 +1,7 @@
 # Fork an Astra review
 
+Retain native history only for a Packet with explicit permission. Explorer grants never pass to a child. Use only the frozen materials offered by the parent. Artifact jobs cannot fork.
+
 Operate as the issuing Gemini session in the parent's L2 Task/Workstream. To retain a new Astra Worker's native history, explain the local storage and obtain the user's choice at submission, then add `"forkable":true` to `worker-submit`. The read-only Worker supports Steer. Its scoped job database keeps bounded native rollout prefixes (up to 16 MiB per point) including the approved turn context. Ordinary jobs keep their previous retention behavior.
 
 1. Call `worker-fork-points` with the same scope and parent `job`. It returns the available native and material points and the material IDs. An active single-turn review can expose `before-review` once the native start record exists. A completed one can also expose `through-review`. Only offer points returned for this job. A commentary item or Steer within the turn is not a native branch point.

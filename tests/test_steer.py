@@ -123,6 +123,18 @@ class SteerTests(unittest.TestCase):
         self.assertFalse(self.history("turn/steer"))
         self.assertEqual(len(self.history("turn/start")), 1)
 
+    def test_cancelling_active_turn_retires_steer_and_blocks_completion(self):
+        self.job("codex-app-server", "delivered")
+        turn = self.wait("worker-status", lambda r: r.get("active_turn"))["active_turn"]
+        status = self.call("worker-cancel", approved=True)
+        self.assertEqual(status["state"], "cancelled")
+        self.assertNotIn("active_turn", status)
+        self.assertEqual(self.steer(turn)["state"], "stale")
+        self.thread.join(6)
+        self.assertFalse(self.thread.is_alive())
+        self.assertFalse(self.history("turn/steer"))
+        self.assertNotIn("original_review", self.call("worker-result"))
+
     def test_acp_pending_survives_completion_without_second_prompt(self):
         self.job("agy-acp", "success")
         turn = self.wait("worker-status", lambda r: r.get("active_turn"))["active_turn"]

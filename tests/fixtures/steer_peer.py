@@ -34,6 +34,9 @@ for line in sys.stdin:
     if method == "initialize":
         reply({"protocolVersion": 1})
     elif method == "thread/start":
+        if behavior == "explore":
+            assert {t["name"] for t in p["dynamicTools"]} == {
+                "project_list", "project_search", "project_read", "project_view"}
         reply({"thread": {"id": thread, "ephemeral": True}, "cwd": p["cwd"], "approvalPolicy": "never",
                "sandbox": {"type": "readOnly", "networkAccess": False}})
     elif method == "turn/start":
@@ -43,6 +46,13 @@ for line in sys.stdin:
                 "type": "agentMessage", "id": "question", "phase": "commentary", "text": text}})
         if behavior == "instant":
             complete()
+        elif behavior == "explore":
+            emit({"method": "item/tool/call", "id": 800, "params": {
+                "threadId": thread, "turnId": turn, "tool": "project_search",
+                "arguments": {"path": "study", "query": "split"}}})
+    elif msg.get("id") == 800:
+        assert msg["result"]["success"] and "subject_42" in msg["result"]["contentItems"][0]["text"]
+        complete()
     elif method == "turn/steer":
         assert p["threadId"] == thread and p["expectedTurnId"] == turn
         if behavior == "disconnect":

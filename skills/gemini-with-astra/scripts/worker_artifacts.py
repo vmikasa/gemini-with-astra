@@ -93,26 +93,38 @@ def contract(names):
     return names
 
 
-def capture(code, files):
+def input_name(source, used):
+    name = name_ok(Path(source).name)
+    if normalized(name) in used:
+        # The generator sees a flat, read-only directory. Keep the source path
+        # in the manifest and disambiguate collisions deterministically.
+        name = name_ok(sha(source.encode())[:16] + Path(name).suffix)
+        require(normalized(name) not in used, "Input alias collision")
+    return name
+
+
+def capture(code, files, project=None):
     evidence, seen, total = [], set(), 0
     for rel in files:
         parts = rel.replace("\\", "/").split("/")
         require(all(portable(p) for p in parts),
                 "Select explicit project-relative input files")
-        name = name_ok(parts[-1])
-        require(normalized(name) not in seen, "Input basenames must be unique")
+        name = input_name("/".join(parts), seen)
         seen.add(normalized(name))
         path = code.joinpath(*parts)
         require(path.resolve() == path, "Select a canonical project-relative evidence path")
-        data = bounded(path)
+        data = project.snapshot(rel) if project else bounded(path)
         total += len(data)
         require(total <= MAX_TOTAL, "Input snapshots exceed 32 MiB")
         evidence.append(dict(name=name, source=rel, sha256=sha(data), data=base64.b64encode(data).decode()))
     return evidence
 
 
-def run_root(db_path):
-    return db_path.parents[4] / "worker-runs" / db_path.parents[1].name / db_path.stem
+def run_root(db_path, *, legacy=False):
+    # The DB lives in <issuer>/<task>/<workstream>/job.sqlite. Published v0.2
+    # manifests were stored under task instead of issuer. Never probe both.
+    owner = db_path.parents[1 if legacy else 2].name
+    return db_path.parents[4] / "worker-runs" / owner / db_path.stem
 
 
 def tool(name, description, argument, help_text):
@@ -216,11 +228,34 @@ def run_guest(root, program):
                 proc.kill()
 
 
+def image_items(rel, data):
+    from PIL import Image
+    require(Path(rel).suffix.lower() in IMAGE_EXT, "Preview accepts PNG and JPEG")
+    try:
+        opened = Image.open(io.BytesIO(data))
+    except Image.DecompressionBombError as err:
+        raise ValueError("Image dimensions exceed preview limits") from err
+    with opened as img:
+        require(img.format == IMAGE_EXT[Path(rel).suffix.lower()] and img.width * img.height <= 24_000_000,
+                "Invalid, oversized or mislabeled image")
+        img.thumbnail((1000, 1000))
+        image = io.BytesIO()
+        rgba = img.convert("RGBA")
+        paper = Image.new("RGB", rgba.size, "white")
+        paper.paste(rgba, mask=rgba.getchannel("A"))
+        paper.save(image, "PNG")
+    digest = sha(data)
+    return [{"type": "inputText", "text": f"{rel} SHA256 {digest}"},
+            {"type": "inputImage", "imageUrl": "data:image/png;base64," + base64.b64encode(image.getvalue()).decode()}]
+
+
 class ArtifactJob:
-    def __init__(self, root, names):
+    def __init__(self, root, names, *, check_active=None):
         self.root = root
-        self.names = set(contract(names))
+        self.names = set(contract(names)) if names is not None else None
         self.viewed = {}
+        self.inputs = []
+        self.check_active = check_active
 
     def prepare(self, evidence):
         regular(self.root, directory=True)
@@ -228,10 +263,30 @@ class ArtifactJob:
         for area in ("inputs", "work", "outputs"):
             (self.root / area).mkdir()
         for item in evidence:
-            put(self.root / "inputs" / name_ok(item["name"]), base64.b64decode(item["data"], validate=True))
+            data = base64.b64decode(item["data"], validate=True)
+            require(sha(data) == item["sha256"], "Input snapshot checksum mismatch")
+            self.save_input(item["name"], item["source"], data)
+
+    def save_input(self, name, source, data):
+        require(len(self.inputs) < 128 and len(data) <= MAX_FILE
+                and sum(i["bytes"] for i in self.inputs) + len(data) <= MAX_TOTAL, "Input snapshot budget exceeded")
+        path = self.target("inputs/" + name_ok(name))
+        require(not path.exists(), "Input snapshot already exists")
+        put(path, data)
+        item = {"name": name, "source": source, "sha256": sha(data), "bytes": len(data)}
+        self.inputs.append(item)
+        return item
+
+    def import_input(self, source, data):
+        for item in self.inputs:
+            if item["source"] == source:
+                require(item["sha256"] == sha(data), "Input has changed since submission")
+                return item
+        name = input_name(source, {normalized(item["name"]) for item in self.inputs})
+        return self.save_input(name, source, data)
 
     def capabilities(self):
-        if any(Path(n).suffix.lower() in IMAGE_EXT for n in self.names):
+        if self.names and any(Path(n).suffix.lower() in IMAGE_EXT for n in self.names):
             try:
                 from PIL import Image
             except ImportError as err:
@@ -247,7 +302,7 @@ class ArtifactJob:
         area, name = rel.split("/")
         require(area in (("work", "outputs") if writable else ("inputs", "work", "outputs")), "Invalid job area")
         name_ok(name)
-        if area == "outputs":
+        if area == "outputs" and self.names is not None:
             require(name in self.names, "Output not in the agreed deliverables")
         return regular(self.root / area / name)
 
@@ -262,6 +317,8 @@ class ArtifactJob:
                 if area != "inputs":
                     previous.add(checked)
         response = run_guest(self.root, GUEST)
+        if self.check_active:
+            self.check_active()
         require(response.get("code") == 0, "Generator failed: " + str(response.get("log", ""))[-8192:])
         files = response["files"]
         require(isinstance(files, dict) and len(files) <= 128, "Too many generated files")
@@ -284,27 +341,10 @@ class ArtifactJob:
         return "Generated files: " + ", ".join(sorted(files)) + "\n" + str(response.get("log", ""))[-8192:]
 
     def preview(self, rel):
-        from PIL import Image
-        path = self.target(rel)
-        require(path.suffix.lower() in IMAGE_EXT, "Preview accepts PNG and JPEG")
-        data = bounded(path)
-        try:
-            opened = Image.open(io.BytesIO(data))
-        except Image.DecompressionBombError as err:
-            raise ValueError("Image dimensions exceed preview limits") from err
-        with opened as img:
-            require(img.format == IMAGE_EXT[path.suffix.lower()] and img.width * img.height <= 24_000_000,
-                    "Invalid, oversized or mislabeled image")
-            img.thumbnail((1000, 1000))
-            image = io.BytesIO()
-            rgba = img.convert("RGBA")
-            paper = Image.new("RGB", rgba.size, "white")
-            paper.paste(rgba, mask=rgba.getchannel("A"))
-            paper.save(image, "PNG")
-        digest = sha(data)
-        self.viewed[rel] = digest
-        return [{"type": "inputText", "text": f"{rel} SHA256 {digest}"},
-                {"type": "inputImage", "imageUrl": "data:image/png;base64," + base64.b64encode(image.getvalue()).decode()}]
+        data = bounded(self.target(rel))
+        items = image_items(rel, data)
+        self.viewed[rel] = sha(data)
+        return items
 
     def call(self, name, args):
         try:
@@ -326,7 +366,11 @@ class ArtifactJob:
 
     def finish(self, job):
         entries = []
-        for name in sorted(self.names):
+        names = self.names
+        if names is None:
+            directory = regular(self.root / "outputs", directory=True)
+            names = contract([p.name for p in directory.iterdir()])
+        for name in sorted(names):
             rel = "outputs/" + name
             data = bounded(self.target(rel))
             require(data, "Empty deliverable: " + name)
@@ -335,13 +379,21 @@ class ArtifactJob:
             if Path(name).suffix.lower() in IMAGE_EXT:
                 require(viewed, "Final image was not viewed by the Worker: " + name)
             entries.append(dict(path=rel, bytes=len(data), sha256=digest, previewed_by_worker=viewed))
-        manifest = {"job": job, "files": entries}
+        verify_inputs(self.root, self.inputs)
+        manifest = {"job": job, "files": entries, "inputs": self.inputs}
         put(self.root / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
         return manifest
 
 
+def verify_inputs(root, inputs):
+    for entry in inputs:
+        data = bounded(root / "inputs" / name_ok(entry["name"]))
+        require(len(data) == entry["bytes"] and sha(data) == entry["sha256"], "Input snapshot changed")
+
+
 def verify_delivery(root, manifest):
     require(json.loads(bounded(root / "manifest.json")) == manifest, "Delivery manifest has changed since completion")
+    verify_inputs(root, manifest.get("inputs", []))
     for entry in manifest["files"]:
         name = entry["path"].removeprefix("outputs/")
         require(entry["path"] == "outputs/" + name_ok(name), "Invalid delivery entry")

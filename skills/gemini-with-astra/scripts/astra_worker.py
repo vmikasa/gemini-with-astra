@@ -1,4 +1,4 @@
-"""Run one scoped review or artifact Worker. Public operations go through coord.py."""
+"""Run one scoped review, Explorer or artifact Worker. Public operations go through coord.py."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
@@ -53,16 +53,22 @@ def snapshot(path, job):
         row = db.execute("SELECT state, phase, items, created, updated, heartbeat, error FROM review").fetchone()
         channel = control.describe(db)
         plan, native_confirmed = forks.origin(db)
+        exploration = forks.has(db, "exploration")
     now = time.time()
     state = row["state"]
     if state in ("queued", "running") and now - row["heartbeat"] > SILENCE_SECONDS:
         state = "unconfirmed"
-    result = dict(job=job, state=state, phase=row["phase"], completed_items=row["items"],
+    finished = state in ("completed", "failed", "cancelled")
+    result = dict(job=job, state=state, phase="cancelled" if state == "cancelled" else row["phase"], completed_items=row["items"],
                   last_event_at=utc_stamp(row["updated"]), submitted_at=utc_stamp(row["created"]),
-                  elapsed_seconds=max(0, int((row["updated"] if state in ("completed", "failed") else now) - row["created"])))
+                  elapsed_seconds=max(0, int((row["updated"] if finished else now) - row["created"])))
     if row["error"]:
         result["error"] = row["error"]
     result.update(channel)
+    result["kind"] = "explorer" if exploration else "review"
+    if channel["backend"] == artifacts.BACKEND:
+        result["kind"] = "artifact"
+    result["project_access"] = exploration
     if plan:
         result["branch"] = {k: plan[k] for k in ("parent_job", "mode", "label", "point", "approval_sha256")}
         result["branch"]["native_confirmed"] = native_confirmed
@@ -71,7 +77,7 @@ def snapshot(path, job):
     return result
 
 
-def build_packet(code, brief, files):
+def build_packet(code, brief, files, project=None):
     size = len(brief.encode("utf-8"))
     check(size <= MAX_INPUT, "Review packet exceeds 1 MiB")
     packet = {"brief": brief, "evidence": []}
@@ -82,8 +88,11 @@ def build_packet(code, brief, files):
               "Use explicit project-relative evidence files; coordination state is private")
         path = code / rel
         check(path.resolve() == path and path.is_file(), "Evidence must be a regular local file: " + name)
-        with path.open("rb") as f:
-            data = f.read(MAX_INPUT - size + 1)
+        if project:
+            data = project.snapshot(name)
+        else:
+            with path.open("rb") as f:
+                data = f.read(MAX_INPUT - size + 1)
         size += len(data)
         check(size <= MAX_INPUT, "Review packet exceeds 1 MiB")
         check(b"\0" not in data, "Supply a UTF-8 text excerpt for binary evidence")
@@ -91,7 +100,7 @@ def build_packet(code, brief, files):
     return json.dumps(packet, ensure_ascii=False)
 
 
-def create_job(path, signature, packet, backend="exec", *, forkable=False, origin=None, evidence=None):
+def create_job(path, signature, packet, backend="exec", *, forkable=False, origin=None, evidence=None, project=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".new-review-")
     os.close(fd)
@@ -102,6 +111,8 @@ def create_job(path, signature, packet, backend="exec", *, forkable=False, origi
                 created REAL, updated REAL, heartbeat REAL, result TEXT, error TEXT)""")
             now = time.time()
             control.create(db, backend)
+            if project:
+                project.save(db)
             if backend == artifacts.BACKEND:
                 db.execute("CREATE TABLE artifacts (inputs TEXT, manifest TEXT)")
                 db.execute("INSERT INTO artifacts VALUES (?, NULL)", (json.dumps(evidence),))
@@ -136,6 +147,7 @@ def launch(path, executable):
 
 def fork_request(rt, parent_path, job, scope):
     q = rt.req
+    check("roots" not in q, "Forks inherit selected material only. Submit a new Explorer for project access")
     check(rt.session_meta(rt.actor)["agent"] == "GEMINI", "Select an Astra Worker issued by this Gemini session")
     with closing(open_job(parent_path)) as db:
         check(control.describe(db)["backend"] != "agy-acp", "Select an Astra Worker")
@@ -145,7 +157,8 @@ def fork_request(rt, parent_path, job, scope):
             if q.get("blind"):
                 points["native"] = [p for p in points["native"] if p != forks.AFTER]
                 points["materials"] = ["submission"]
-            return {"job": job, **points, "available_inputs": forks.describe_items(forks.materials(db)),
+            inputs = forks.materials(db, blind=q.get("blind", False))
+            return {"job": job, **points, "available_inputs": forks.describe_items(inputs),
                     "result_input": "review" if "result" in points["materials"] else None}
         plan, packet = forks.plan(db, q, job, [str(rt.root), rt.actor, q["task"], q.get("ws")])
     if q["op"] == "worker-fork-preview":
@@ -186,8 +199,9 @@ def request(rt):
     if op == "worker-submit":
         check(q.get("destination") == "worker", "Choose an existing session or explicitly choose a fresh worker")
         kind = q.get("kind", "review")
-        check(kind in ("review", "artifact"), "Choose review or artifact")
-        check(kind == "artifact" or "deliverables" not in q, "Explicitly select an artifact Worker for file delivery")
+        check(kind in ("review", "explorer", "artifact"), "Choose review, explorer or artifact")
+        check(kind == "artifact" or ("deliverables" not in q and "output_goal" not in q),
+              "Explicitly select an artifact Worker for file delivery")
         steerable = q.get("steerable", False)
         check(isinstance(steerable, bool), "steerable must be a boolean")
         forkable = q.get("forkable", False)
@@ -200,9 +214,22 @@ def request(rt):
         else:
             check(q.get("worker_agent", "ASTRA") == "ASTRA", "Choose the opposite agent")
             backend = "codex-app-server" if steerable or forkable else "exec"
+        explore = "roots" in q or kind == "explorer"
+        if explore:
+            check(agent == "GEMINI" and kind in ("explorer", "artifact") and not forkable,
+                  "Project tools require a new Astra Explorer or Artifact job without native Fork")
+            check(not q.get("blind"), "Use a fixed evidence packet during blind exploration")
+            check(isinstance(q.get("roots"), list) and q["roots"], "Provide explicit authorized project roots")
+            backend = "codex-app-server"
         if kind == "artifact":
             check(agent == "GEMINI" and not forkable, "Artifact jobs require a fresh Astra Worker without Fork")
-            names = artifacts.contract(q.get("deliverables"))
+            if "output_goal" in q:
+                goal = q["output_goal"]
+                check("deliverables" not in q and isinstance(goal, str) and goal.strip() and len(goal.encode()) <= 8192,
+                      "Use either an explicit output goal or exact deliverable names")
+                names = None
+            else:
+                names = artifacts.contract(q.get("deliverables"))
             backend = artifacts.BACKEND
         key, brief, files = q.get("key"), q.get("brief"), q.get("files", [])
         check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", key), "Provide a stable request key")
@@ -212,8 +239,10 @@ def request(rt):
         job = "W-" + digest(json.dumps([str(rt.root), rt.actor, task, ws, key]).encode())[:32]
         path = rt.path(f"{scope}/{job}.sqlite")
         components = [str(rt.code), brief, files]
+        if explore:
+            components.append({"roots": q["roots"]})
         if kind == "artifact":
-            components.append(names)
+            components.append(names if names else {"output_goal": goal})
         if backend != "exec":
             components.append(backend)
         if forkable:
@@ -224,38 +253,61 @@ def request(rt):
                 prior = db.execute("SELECT signature FROM review").fetchone()[0]
             check(prior == signature, "Request key already belongs to a different review")
         else:
+            project = None
+            if explore:
+                from worker_explorer import ProjectAccess
+                project = ProjectAccess(rt.code, q["roots"])
             executable = (native_executable("agy", "GEMINI_AGY_BIN", rt.code) if backend == "agy-acp"
                           else codex_executable(rt.code))
             evidence = None
             if kind == "artifact":
                 check(len(brief.encode()) <= MAX_INPUT, "Artifact brief exceeds 1 MiB")
-                evidence = artifacts.capture(rt.code, files)
-                packet = json.dumps({"brief": brief, "deliverables": names,
-                                     "inputs": [{k: v for k, v in e.items() if k != "data"} for e in evidence]},
-                                    ensure_ascii=False)
+                evidence = artifacts.capture(rt.code, files, project)
+                payload = {"brief": brief, "deliverables": names,
+                           "inputs": [{k: v for k, v in e.items() if k != "data"} for e in evidence]}
+                if names is None:
+                    payload["output_goal"] = goal
+                packet = json.dumps(payload, ensure_ascii=False)
             else:
-                packet = build_packet(rt.code, brief, files)
-            create_job(path, signature, packet, backend, forkable=forkable, evidence=evidence)
+                packet = build_packet(rt.code, brief, files, project)
+            if project:
+                packet = json.dumps({**json.loads(packet), "authorized_roots": q["roots"]}, ensure_ascii=False)
+            create_job(path, signature, packet, backend, forkable=forkable, evidence=evidence, project=project)
             launch(path, executable)
     else:
         job = q.get("job")
         check(isinstance(job, str) and re.fullmatch(JOB_PATTERN, job), "Invalid review job ID")
         path = rt.path(f"{scope}/{job}.sqlite")
         check(path.is_file(), "No such review in this session and scope")
+    if op == "worker-cancel":
+        check(q.get("approved") is True, "Cancel only a user-approved job")
+        with closing(open_job(path, True)) as db, db:
+            now = time.time()
+            db.execute("UPDATE review SET state='cancelled', phase='cancelled', updated=? "
+                       "WHERE state IN ('queued','running')", (now,))
+            check(db.execute("SELECT state FROM review").fetchone()[0] == "cancelled",
+                  "Job has already finished")
+            if forks.has(db, "channel"):
+                control.end_channel(db)
     if op in ("worker-fork", "worker-fork-points", "worker-fork-preview"):
         return fork_request(rt, path, job, scope)
     if op in ("worker-steer", "worker-steer-status", "worker-questions", "worker-suggestions"):
         with closing(open_job(path, op == "worker-steer")) as db, db:
             return control.request(db, q, job, rt.actor)
     out = snapshot(path, job)
+    if q.get("blind"):
+        out.pop("error", None)
     if op == "worker-result" and out["state"] == "completed":
         with closing(open_job(path)) as db:
             original = db.execute("SELECT result FROM review").fetchone()[0]
+            if out["project_access"]:
+                out["exploration"] = json.loads(db.execute("SELECT evidence FROM exploration").fetchone()[0])
             if out["backend"] == artifacts.BACKEND:
                 out["original_report"] = original
                 out["manifest"] = json.loads(db.execute("SELECT manifest FROM artifacts").fetchone()[0])
-                out["directory"] = str(artifacts.run_root(path))
-                artifacts.verify_delivery(artifacts.run_root(path), out["manifest"])
+                directory = artifacts.run_root(path, legacy="inputs" not in out["manifest"])
+                artifacts.verify_delivery(directory, out["manifest"])
+                out["directory"] = str(directory)
             else:
                 out["original_review"] = original
         out["sha256"] = digest(original.encode())
@@ -332,6 +384,7 @@ def execute(db, executable, directory, packet):
             count = 0
             try:
                 while True:
+                    control.check_active(db)
                     if time.monotonic() - last_heartbeat >= 5:
                         with db:
                             db.execute("UPDATE review SET heartbeat=?", (time.time(),))
@@ -387,23 +440,33 @@ def run_job(path, executable):
             packet = db.execute("SELECT packet FROM review").fetchone()[0]
             with tempfile.TemporaryDirectory(prefix="astra-readonly-") as tmp:
                 backend = control.describe(db)["backend"]
+                artifact, explorer = None, None
                 if backend == "exec":
                     raw = execute(db, executable, Path(tmp), packet)
-                elif backend == artifacts.BACKEND:
-                    artifact = artifacts.ArtifactJob(artifacts.run_root(path), json.loads(packet)["deliverables"])
-                    inputs = json.loads(db.execute("SELECT inputs FROM artifacts").fetchone()[0])
-                    artifact.prepare(inputs)
-                    with db:
-                        db.execute("UPDATE artifacts SET inputs=NULL")
-                    packet = json.dumps({**json.loads(packet), "sandbox_tools": artifact.capabilities()}, ensure_ascii=False)
-                    raw = control.execute(db, executable, Path(tmp), packet, backend, review_options(),
-                                          job_path=path, artifact=artifact)
-                    manifest = artifact.finish(path.stem)
                 else:
-                    raw = control.execute(db, executable, Path(tmp), packet, backend, review_options(), job_path=path)
+                    if backend == artifacts.BACKEND:
+                        artifact = artifacts.ArtifactJob(artifacts.run_root(path), json.loads(packet)["deliverables"],
+                                                         check_active=lambda: control.check_active(db))
+                        inputs = json.loads(db.execute("SELECT inputs FROM artifacts").fetchone()[0])
+                        artifact.prepare(inputs)
+                        with db:
+                            db.execute("UPDATE artifacts SET inputs=NULL")
+                        packet = json.dumps({**json.loads(packet), "sandbox_tools": artifact.capabilities()}, ensure_ascii=False)
+                    if forks.has(db, "exploration"):
+                        from worker_explorer import ProjectAccess
+                        explorer = ProjectAccess.restore(db, artifact)
+                    control.check_active(db)
+                    raw = control.execute(db, executable, Path(tmp), packet, backend, review_options(),
+                                          job_path=path, artifact=artifact, explorer=explorer)
+                report = explorer.report() if explorer else None
             with db:
+                db.execute("BEGIN IMMEDIATE")
+                control.check_active(db)
                 now = time.time()
-                if backend == artifacts.BACKEND:
+                if report:
+                    db.execute("UPDATE exploration SET evidence=?", (json.dumps(report),))
+                if artifact:
+                    manifest = artifact.finish(path.stem)
                     db.execute("UPDATE artifacts SET manifest=?", (json.dumps(manifest),))
                 db.execute("UPDATE review SET result=?, state='completed', phase='completed', updated=?, heartbeat=?",
                            (raw, now, now))

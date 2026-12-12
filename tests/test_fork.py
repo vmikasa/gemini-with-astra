@@ -121,6 +121,8 @@ class ForkTests(unittest.TestCase):
         with closing(worker.open_job(self.spawns.call_args.args[0])) as db:
             packet = json.loads(db.execute("SELECT packet FROM review").fetchone()[0])
         self.assertEqual(packet["inherited"], [{"id":"review","text":"A raw review  "}])
+        points = self.call("worker-fork-points", job=self.spawns.call_args.args[0].stem, blind=True)
+        self.assertNotIn("inherited:review", [item["id"] for item in points["available_inputs"]])
         with self.assertRaisesRegex(ValueError, "sealed"):
             self.preview(job=self.spawns.call_args.args[0].stem, point="submission", blind=True, inherit=["inherited:review"])
 

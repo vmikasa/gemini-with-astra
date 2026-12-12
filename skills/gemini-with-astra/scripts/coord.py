@@ -828,7 +828,7 @@ class Runtime:
             return {**selection, "sealed": op == "blind-begin"}
         if not (active or q.get("blind")):
             return None
-        require(op in ("context", "worker-status", "worker-submit", "worker-fork-points",
+        require(op in ("context", "worker-status", "worker-cancel", "worker-submit", "worker-fork-points",
                        "worker-fork-preview", "worker-fork") and q.get("level") != "L3",
                 "Keep peer content sealed. Use the neutral brief or explicitly reveal before resuming")
         if active:
@@ -866,7 +866,7 @@ class Runtime:
             return {"recovered": True}
         if op.startswith("mailbox-"):
             return MainMailbox(self).dispatch()
-        if op in ("worker-submit", "worker-status", "worker-result", "worker-steer",
+        if op in ("worker-submit", "worker-status", "worker-result", "worker-steer", "worker-cancel",
                   "worker-steer-status", "worker-questions", "worker-suggestions", "steer-suggest",
                   "worker-fork-points", "worker-fork-preview", "worker-fork"):
             from astra_worker import request

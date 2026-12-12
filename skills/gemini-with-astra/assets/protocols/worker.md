@@ -1,33 +1,48 @@
-# Asynchronous Astra review
+# Asynchronous Astra Workers
 
-Gemini offers two destinations. An **existing Astra session** gets the usual scoped handoff to its public address. A **new Worker** gets a fresh read-only Codex run. Honor an explicit destination or ask the user to choose. If an address is ambiguous or the chosen backend is unavailable, report that condition and keep the selected route. Apply [Brief for either agent](handoff.md#brief-for-either-agent) when writing the Worker's brief.
+## Choose destination and evidence
 
-For a Worker, agree the review question, evidence and Task/Workstream. If the user authorizes a review before a task ID exists, register Gemini and create a review task as writable coordination operations without a level. Make Gemini responsible for delivery, then select L2 with the returned task ID. The Worker needs no Session or ownership assignment. Use the project's `@COORD@` helper with the requesting Gemini session's private handle. A strictly read-only coordination workspace can check status or retrieve an existing result. Submitting a new job requires writable coordination state; the Codex review itself is always read-only.
+Delegate only on request. Honor the user's destination or established project preference. Ask once when the choice between an existing main and a fresh Worker is unclear. Use [handoff](handoff.md) for an existing chat. If its address is ambiguous or a backend unavailable, report the issue before changing routes. A request to make files does not grant wider project access.
+
+For a new Astra Worker from GEMINI, follow the user's goal and [write a neutral brief](handoff.md#brief-for-either-agent). Give the problem, evidence boundary, confirmed constraints and completion criteria. Attribute optional ideas. Leave the investigation and approach to the Worker.
+
+| Evidence allowed | Analysis or design | File delivery |
+| --- | --- | --- |
+| Investigate the project | Explorer, `kind:explorer` with `roots` | `kind:artifact` with the same roots |
+| Given materials only, or blind | Packet, `kind:review` with `files` | `kind:artifact` with only those files and no roots |
+
+Honor explicit restrictions on execution or file creation. ASTRA can request a fresh GEMINI Packet using `worker_agent:GEMINI`. Report its actual backend limits. Old requests without a kind remain Packet reviews. Blind work must use fixed evidence. Never include a peer proposal in blind inputs. Do not start a Worker in a strictly read-only coordination workspace.
+
+## Submit once
+
+Use the requesting chat's private handle and the selected L2 task and optional `ws` on every operation. If explicitly asked to delegate before a task exists, [register](runtime.md) and create a scoped task for the issuer to deliver. A Worker needs no session registration or ownership. Send one JSON request to `@COORD@`.
 
 ```json
-{"op":"worker-submit","destination":"worker","level":"L2","actor":"<own handle>","task":"T001","key":"eeg-audit-1","brief":"独立检查 EEG-NAS 的搜索空间是否覆盖已确认的约束。引用证据，指出缺失材料。","files":["design/search-space.md","src/search.py"]}
+{"op":"worker-submit","destination":"worker","kind":"explorer","level":"L2","actor":"<own handle>","task":"T001","key":"audit-1","brief":"Independently explain the change between runs. Cite evidence and uncertainties.","roots":["experiments","src","README.md"]}
+{"op":"worker-submit","destination":"worker","kind":"artifact","level":"L2","actor":"<own handle>","task":"T001","key":"plots-1","brief":"Compare the five runs. Preserve the source units and inspect each PNG.","roots":["experiments","src"],"output_goal":"Five publication figures, each in editable SVG and previewed PNG."}
+{"op":"worker-submit","destination":"worker","kind":"review","level":"L2","actor":"<own handle>","task":"T001","key":"packet-1","brief":"Audit only the supplied protocol.","files":["study/protocol.md"],"blind":true}
+```
+
+- **Packet** freezes the brief and up to 128 UTF-8 files (1 MiB total). There is no implicit import of chats, mail, task text or project files.
+- **Explorer** needs 1–32 project-relative file or directory grants. Choose the smallest authorized set. Use `.` only for explicit project-wide authority. Its read-only tools list, search, page through text and view PNG/JPEG. Do not grant confidential material. Hidden or redirected paths, coordination state and recognized credentials are excluded. Common dataset and weights stores require narrower explicit grants, and selected binary formats require named files. Never assume all secrets can be recognized. Any supplied initial files must also be within the grants. Investigation alone authorizes no experiments, installs or network lookup.
+- **Artifact** allows isolated Python execution. Supply either a concrete `output_goal` so the Worker chooses portable filenames, or exact `deliverables` such as `["waveform.png","waveform.svg"]`. Fixed `files` can include binary inputs. When roots are granted the Worker can also import selected sources as snapshots with `project_import`. Use returned input names to disambiguate identical basenames.
+
+## Progress, cancellation and delivery
+
+Return the job ID, destination and scope immediately. Let the user continue other work. Reuse the same key and arguments for a retry. Only the issuer in the original scope can access a job.
+
+```json
 {"op":"worker-status","level":"L2","actor":"<own handle>","task":"T001","job":"<returned W-id>","workspace":"readonly"}
 {"op":"worker-result","level":"L2","actor":"<own handle>","task":"T001","job":"<returned W-id>","workspace":"readonly"}
+{"op":"worker-cancel","level":"L2","actor":"<own handle>","task":"T001","job":"<returned W-id>","approved":true}
 ```
 
-Include the same `ws` on all three requests for a workstream. Only the requesting Gemini session in that scope can retrieve the job. The brief and named UTF-8 files are snapshotted on first submission (up to 128 files and 1 MiB of text). Supply only the user's approved materials; for other formats provide an approved text excerpt. There is no automatic import of either chat, task bodies, inboxes or the repository. Preserve the user's evidence and keep peer proposals sealed for an independent review.
+Status reports observed activity without reasoning text. Use [Steer](steer.md) for authorized direction changes. Cancel only a user-approved active job. An unconfirmed supervisor has stopped reporting for an unknown reason. Never automatically resubmit a failed, cancelled or unconfirmed job. [Fork](fork.md) is limited to supported review points.
 
-Return the destination, scope and job ID immediately, then continue the conversation. Retrying the same submission key and arguments returns the original job. Status shows observed activity and time, without reasoning text. `unconfirmed` means the supervisor stopped reporting; its cause is unknown. A failed or unconfirmed job is never automatically resubmitted. For a completed job, return `original_review` verbatim with its job ID and attribute any commentary separately to Gemini. During blind exploration, retrieve the original only after reveal. The result is rereadable. Completion does not acknowledge a message, accept the Task, or attest that any test was run.
+Retrieve results after explicit reveal for [independent proposals](exploration.md). Save the issuer's own proposal before reveal. Preserve `original_review` or `original_report` verbatim with the job ID. Attribute later commentary separately. For project access check `exploration.files` and `changed_sources`, report missing evidence and flag drift before relying on a result. Completion alone grants no acceptance, integration or message acknowledgement.
 
-For parallel proposals with a read-only Astra Worker, put the neutral exploration brief's text in `brief`. Coordination paths under `.ai/` cannot be submitted in `files`. Gemini submits the job, then writes its own `gemini.md` before reading the Worker's answer. After both proposals are ready and the user reveals them, the issuing Gemini session retrieves `original_review` and saves it verbatim to this exploration's `astra.md`. Give the user the task and exploration IDs, the job ID and both paths. Either CLI can now compare the originals against the common brief. A chat that drafted one proposal can give its author's perspective. Use a fresh chat when the user wants a comparison independent of drafting. The comparison is advisory and the user selects the outcome.
+Each new Artifact job has `.ai/worker-runs/<issuer>/<job>/` under the primary state root. Use paths from its receipt, including legacy locations. `inputs/` contains immutable snapshots, `work/` holds generation code and intermediate files, and `outputs/` holds final files. Check the manifest, source paths, sizes and SHA256 before promotion. Each final PNG/JPEG requires a preview of those exact bytes via `job_view`. Edits invalidate previews. A receiving main can integrate chosen files only with separate authority and a conflict check.
 
-### Astra artifact Worker
+The tools `job_generate`, `job_read` and `job_view` operate on a job's files. Generation uses a temporary Linux filesystem with read-only runtime and inputs. Only bounded, flat filenames from /job/work and /job/outputs are collected. A failed generation keeps the submitted generator and prior successful drafts. Never execute the generator on the host as a fallback.
 
-Gemini can delegate file creation to a fresh Astra Worker in the same L2 scope. Honor the selected destination. Use [Brief for either agent](handoff.md#brief-for-either-agent) for the assignment. For a file-producing Worker, pass `"kind":"artifact"` and list the exact expected filenames. For an ordinary read-only review omit `kind`. Use the bundled coordinator when the project copy lacks `worker_artifacts.py`.
-
-```json
-{"op":"worker-submit","kind":"artifact","destination":"worker","level":"L2","actor":"<own handle>","task":"T001","key":"waveform-figure","brief":"Plot the supplied synthetic signal. Inspect the final PNG and deliver the editable SVG.","files":["data/signal.csv"],"deliverables":["waveform.png","waveform.svg"]}
-```
-
-Submit once. Use the same `worker-status` and `worker-result` requests as for review. The receipt is scoped to the issuing Gemini session and Task/Workstream. The Worker has a fresh ephemeral Codex thread, a live scoped Steer channel and three tools: `job_generate`, `job_read`, and `job_view`. Fork applies to review Workers only. The Worker receives the brief, the output contract and a list of snapshotted inputs. Select explicit project-relative inputs with unique basenames. Snapshots can contain text or binary data.
-
-Each job owns `.ai/worker-runs/<task>/<job>/` under the primary state root. `inputs/` holds read-only copies, `work/` holds the current generator and intermediate files, and `outputs/` holds declared deliverables. `manifest.json` records their byte counts, SHA256 digests and whether the Worker received a preview of the final bytes. The supervisor returns a file delivery only after every declared file is present and nonempty. Each final PNG/JPEG must have been sent back to that Worker's active turn as an image. Editing an image invalidates its prior preview. The final job receipt includes the host directory, manifest and Astra's verbatim `original_report`. Use host paths from the receipt for clickable links. Read the result after reveal in blind mode.
-
-Python runs in a temporary Linux filesystem. The Linux runtime and input snapshots are mounted read-only. Each execution starts with copies of this job's previous files, writes in `/job/work` and `/job/outputs`, then returns bounded file contents to the supervisor. Only portable flat filenames are collected, with an allowlist for outputs. A failed execution retains the submitted generator and earlier successful drafts. The coordinator never executes the generator directly on the host. If the sandbox is unavailable, report the failure. An authorized main session can separately promote selected files after checking their digests and destination. Surface filename conflicts to the user.
-
-Windows execution requires WSL2 with a trusted Ubuntu-compatible distribution (`ASTRA_WSL_DISTRO` defaults to `Ubuntu`), bubblewrap with user namespaces, util-linux, coreutils and Python 3. Native Linux uses the same runtime; the root filesystem must use a merged `/usr`. The coordinator needs Pillow to preview PNG/JPEG. Each submission declares 1–64 output filenames, up to 128 input files, 8 MiB per file and 32 MiB total input. A generation step accepts up to 128 KiB of Python source and returns up to 128 work/output files, 8 MiB each and 32 MiB combined. Visible subdirectories in work/outputs are unsupported. Hidden scratch data stays in the guest. Available guest plotting packages are reported to the Worker before it starts.
+Windows needs WSL2 with a trusted Ubuntu-compatible distribution (`ASTRA_WSL_DISTRO` defaults to Ubuntu). The Linux runtime needs a merged /usr, bubblewrap with user namespaces, util-linux, coreutils and Python 3. The coordinator needs Pillow for previews. Budget up to 128 inputs, 8 MiB each and 32 MiB total. Each generation accepts up to 128 KiB of Python source and returns up to 128 work/output files, 8 MiB each and 32 MiB combined. Exact output contracts accept 1–64 names. Report unavailable dependencies before suggesting alternatives.

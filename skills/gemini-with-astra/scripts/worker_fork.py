@@ -113,11 +113,17 @@ class Capture:
                             (point, self.thread, turn, filename, digest(data), bytes(data)))
 
 
-def materials(db, with_result=False):
+def sealed_review(key):
+    return re.fullmatch(r"(?:inherited:)*review", key) is not None
+
+
+def materials(db, with_result=False, *, blind=False):
+    check(not (blind and with_result), "Keep original reviews sealed until reveal")
     packet = json.loads(db.execute("SELECT packet FROM review").fetchone()[0])
     items = {"brief": packet["brief"]}
     items.update(("file:" + e["file"], e["text"]) for e in packet["evidence"])
-    items.update(("inherited:" + e["id"], e["text"]) for e in packet.get("inherited", []))
+    items.update(("inherited:" + e["id"], e["text"]) for e in packet.get("inherited", [])
+                 if not blind or not sealed_review(e["id"]))
     if with_result:
         raw = db.execute("SELECT result FROM review WHERE state='completed'").fetchone()
         check(raw is not None and isinstance(raw[0], str), "A completed original review is required")
@@ -154,9 +160,9 @@ def plan(db, q, parent, scope):
     selection = q.get("inherit")
     check(isinstance(selection, list) and all(isinstance(k, str) for k in selection)
           and len(set(selection)) == len(selection), "Select the exact materials to inherit")
-    check(not q.get("blind") or not any(re.fullmatch(r"(?:inherited:)*review", k) for k in selection),
+    check(not q.get("blind") or not any(sealed_review(k) for k in selection),
           "Keep inherited original reviews sealed until reveal")
-    items = materials(db, point == "result")
+    items = materials(db, point == "result", blind=q.get("blind", False))
     manifest = {"parent_job": parent, "scope": scope, "mode": mode, "label": LABELS[mode], "point": point, "brief": brief}
     if mode == "native":
         thread, turn, sha, size = db.execute(
